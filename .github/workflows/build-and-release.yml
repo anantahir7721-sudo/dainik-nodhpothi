@@ -1,0 +1,169 @@
+name: Build Web & Release Android APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Set up Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Compute version metadata
+        id: version
+        env:
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+        run: |
+          VERSION_CODE="${GITHUB_RUN_NUMBER}"
+          VERSION_NAME="1.0.${GITHUB_RUN_NUMBER}"
+          TAG="v${VERSION_NAME}"
+          echo "code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+          mkdir -p public
+          VER_NAME="${VERSION_NAME}" VER_CODE="${VERSION_CODE}" VER_TAG="${TAG}" node -e '
+            const fs = require("fs");
+            const repo = process.env.GITHUB_REPOSITORY || "";
+            const ver = process.env.VER_NAME;
+            const code = Number(process.env.VER_CODE);
+            const tag = process.env.VER_TAG;
+            const notes = (process.env.COMMIT_MSG || "Automatic build from GitHub push").trim().slice(0, 300);
+            const payload = {
+              version: ver,
+              versionCode: code,
+              buildDate: new Date().toISOString(),
+              releaseNotes: notes,
+              apkUrl: repo ? `https://github.com/${repo}/releases/download/${tag}/DailyLessonPlanner-latest.apk` : ""
+            };
+            fs.writeFileSync("public/version.json", JSON.stringify(payload, null, 2));
+            console.log("Generated public/version.json:", payload);
+          '
+        shell: bash
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund --legacy-peer-deps
+
+      - name: Build production web app
+        env:
+          VITE_APP_VERSION: ${{ steps.version.outputs.name }}
+          VITE_APP_VERSION_CODE: ${{ steps.version.outputs.code }}
+          VITE_GITHUB_REPO: ${{ github.repository }}
+        run: npm run build
+
+      - name: Prepare Capacitor Android project
+        run: |
+          npm install --no-save --no-audit --no-fund --legacy-peer-deps \
+            @capacitor/core@6.2.0 @capacitor/cli@6.2.0 @capacitor/android@6.2.0
+
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+
+          npx cap sync android
+
+          VER_CODE="${{ steps.version.outputs.code }}" VER_NAME="${{ steps.version.outputs.name }}" node -e '
+            const fs = require("fs");
+            const gradlePath = "android/app/build.gradle";
+            if (fs.existsSync(gradlePath)) {
+              let content = fs.readFileSync(gradlePath, "utf8");
+              content = content.replace(/versionCode\s+\d+/, "versionCode " + process.env.VER_CODE);
+              content = content.replace(/versionName\s+"[^"]+"/, "versionName \"" + process.env.VER_NAME + "\"");
+              fs.writeFileSync(gradlePath, content);
+              console.log("Updated android/app/build.gradle version to", process.env.VER_NAME, "code", process.env.VER_CODE);
+            }
+          '
+
+          chmod +x android/gradlew
+        shell: bash
+
+      - name: Build Android APK
+        id: apk
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          mkdir -p release-assets
+
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "Building signed release APK..."
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/release.keystore
+            (
+              cd android && ./gradlew assembleRelease --no-daemon \
+                -Pandroid.injected.signing.store.file="$(pwd)/app/release.keystore" \
+                -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
+                -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+                -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
+            )
+            APK_PATH=$(find android/app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          else
+            echo "No signing keystore secret configured; building debug APK..."
+            (cd android && ./gradlew assembleDebug --no-daemon)
+            APK_PATH=$(find android/app/build/outputs/apk/debug -name "*.apk" | head -n 1)
+          fi
+
+          if [ -z "$APK_PATH" ] || [ ! -f "$APK_PATH" ]; then
+            echo "ERROR: APK output not found!"
+            exit 1
+          fi
+
+          VERSION_NAME="${{ steps.version.outputs.name }}"
+          cp "$APK_PATH" "release-assets/DailyLessonPlanner-v${VERSION_NAME}.apk"
+          cp "$APK_PATH" "release-assets/DailyLessonPlanner-latest.apk"
+          cp "public/version.json" "release-assets/version.json"
+          ls -lh release-assets/
+        shell: bash
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DailyLessonPlanner-v${{ steps.version.outputs.name }}
+          path: release-assets/*
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: Daily Lesson Planner v${{ steps.version.outputs.name }}
+          make_latest: true
+          generate_release_notes: true
+          body: |
+            Automated build for **દૈનિક આયોજન પોથી** (`v${{ steps.version.outputs.name }}`).
+
+            - Download **`DailyLessonPlanner-latest.apk`** to install/update on Android.
+            - Includes `version.json` for automatic in-app update checking.
+          files: |
+            release-assets/DailyLessonPlanner-v${{ steps.version.outputs.name }}.apk
+            release-assets/DailyLessonPlanner-latest.apk
+            release-assets/version.json

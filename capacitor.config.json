@@ -1,0 +1,14 @@
+{
+  "appId": "com.gujarat.dailylessonplanner",
+  "appName": "દૈનિક આયોજન પોથી",
+  "webDir": "dist",
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": true,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false
+  }
+}

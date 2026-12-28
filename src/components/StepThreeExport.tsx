@@ -1,0 +1,413 @@
+import React from "react";
+import { 
+  Download, 
+  Calendar as CalendarIcon, 
+  ClipboardList, 
+  FolderOpen, 
+  Trash2, 
+  CheckCircle2, 
+  FileSpreadsheet, 
+  ArrowLeft,
+  Eye
+} from "lucide-react";
+import { LessonPlanRow, LessonPlanMeta, SavedLessonPlan } from "../types";
+
+interface StepThreeExportProps {
+  meta: LessonPlanMeta;
+  rows: LessonPlanRow[];
+  savedPlans: SavedLessonPlan[];
+  loadSavedPlan: (plan: SavedLessonPlan) => void;
+  deleteSavedPlan: (date: string) => void;
+  downloadLessonPlanPdf: () => void;
+  triggerDirectPrint: () => void;
+  downloadRangePdf: () => void;
+  rangeStartDate: string;
+  setRangeStartDate: (d: string) => void;
+  rangeEndDate: string;
+  setRangeEndDate: (d: string) => void;
+  includeEmptyDays: boolean;
+  setIncludeEmptyDays: (v: boolean) => void;
+  matchingPlansForRange: SavedLessonPlan[];
+  formatDateGujarati: (d: string) => string;
+  printAreaRef: React.RefObject<HTMLDivElement | null>;
+  setActiveStep: (step: number) => void;
+  setStatusMsg: (msg: { type: "success" | "error" | "info"; msg: string } | null) => void;
+}
+
+export const StepThreeExport: React.FC<StepThreeExportProps> = ({
+  meta,
+  rows,
+  savedPlans,
+  loadSavedPlan,
+  deleteSavedPlan,
+  downloadLessonPlanPdf,
+  triggerDirectPrint,
+  downloadRangePdf,
+  rangeStartDate,
+  setRangeStartDate,
+  rangeEndDate,
+  setRangeEndDate,
+  includeEmptyDays,
+  setIncludeEmptyDays,
+  matchingPlansForRange,
+  formatDateGujarati,
+  printAreaRef,
+  setActiveStep,
+  setStatusMsg,
+}) => {
+  const [showPreviewModal, setShowPreviewModal] = React.useState(false);
+
+  return (
+    <div className="w-full max-w-3xl mx-auto flex flex-col gap-6 no-print">
+      
+      {/* Main Download Options Card */}
+      <div className="bg-indigo-950 text-white p-6 rounded-2xl shadow-md border border-indigo-800">
+        <div className="mb-4">
+          <h3 className="text-lg font-bold font-display flex items-center gap-2 text-white">
+            <CheckCircle2 className="w-5 h-5 text-amber-300 shrink-0" />
+            દૈનિક આયોજન ડાઉનલોડ પેનલ
+          </h3>
+          <p className="text-xs text-indigo-200 mt-1">
+            તમારું આયોજિત પત્રક પ્રીવ્યુ તરીકે જુઓ, પીડીએફ ફાઇલમાં સેવ કરો અથવા ડાયરેક્ટ પ્રિન્ટ કરવા મોકલો.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-4">
+          <button
+            type="button"
+            onClick={() => setShowPreviewModal(true)}
+            className="flex items-center justify-center gap-2 px-4 py-3 bg-indigo-600 hover:bg-indigo-550 text-white font-extrabold rounded-xl transition duration-200 active:scale-95 text-xs sm:text-sm shadow-md border border-indigo-550 cursor-pointer"
+          >
+            <Eye className="w-4.5 h-4.5 shrink-0 text-amber-300" />
+            પ્રીવ્યુ જુઓ 👁️
+          </button>
+          <button
+            type="button"
+            onClick={downloadLessonPlanPdf}
+            className="flex items-center justify-center gap-2 px-4 py-3 bg-amber-500 hover:bg-amber-400 text-slate-900 font-extrabold rounded-xl transition duration-200 active:scale-95 text-xs sm:text-sm shadow-md cursor-pointer"
+          >
+            <Download className="w-4 h-4 shrink-0" />
+            પ્રિન્ટ PDF સેવ કરો
+          </button>
+          <button
+            type="button"
+            onClick={triggerDirectPrint}
+            className="flex items-center justify-center gap-2 px-4 py-3 bg-white/10 hover:bg-white/20 text-white font-extrabold rounded-xl border border-white/20 transition duration-200 active:scale-95 text-xs sm:text-sm shadow-md cursor-pointer"
+          >
+            <FileSpreadsheet className="w-4 h-4 shrink-0 text-emerald-300" />
+            ડાયરેક્ટ પ્રિન્ટ કરો
+          </button>
+        </div>
+      </div>
+
+      {/* Range PDF Report Card */}
+      <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200">
+        <h3 className="text-sm font-extrabold text-slate-800 flex items-center gap-1.5 font-display border-b border-slate-100 pb-3 mb-3">
+          <CalendarIcon className="w-4 h-4 text-indigo-700" />
+          તારીખ ગાળા રિપોર્ટ (PDF ડાઉનલોડ એકસાથે)
+        </h3>
+        <p className="text-xs text-slate-500 mb-4 leading-normal">
+          પસંદ કરેલી બે તારીખો વચ્ચે ના તમામ સેવ કરેલા આયોજનોની એક સંયુક્ત સિંગલ ફાઇલ પીડીએફ ડાઉનલોડ કરો.
+        </p>
+        
+        <div className="grid grid-cols-2 gap-3 mb-4">
+          <div>
+            <label className="block text-[10px] font-bold text-slate-500 mb-1">શરૂઆતની તારીખ</label>
+            <input
+              type="date"
+              value={rangeStartDate}
+              onChange={(e) => setRangeStartDate(e.target.value)}
+              className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-800"
+            />
+          </div>
+          <div>
+            <label className="block text-[10px] font-bold text-slate-500 mb-1">અંતિમ તારીખ</label>
+            <input
+              type="date"
+              value={rangeEndDate}
+              onChange={(e) => setRangeEndDate(e.target.value)}
+              className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-800"
+            />
+          </div>
+        </div>
+
+        <div className="bg-indigo-50/50 p-2.5 rounded-xl border border-indigo-100 mb-4 flex items-center gap-2">
+          <input
+            type="checkbox"
+            id="include-empty"
+            checked={includeEmptyDays}
+            onChange={(e) => setIncludeEmptyDays(e.target.checked)}
+            className="w-3.5 h-3.5 text-indigo-600 focus:ring-indigo-500 rounded border-slate-150"
+          />
+          <label htmlFor="include-empty" className="text-[11px] font-bold text-indigo-950 cursor-pointer select-none">
+            બધા દિવસો પ્રિન્ટ કરો (ખાલી/અન-સેવ્ડ દિવસો સહિત પત્રક)
+          </label>
+        </div>
+
+        <div className="space-y-2">
+          <div className="text-[11px] font-bold text-indigo-900 bg-indigo-50 border border-indigo-150 p-2 rounded-lg flex items-center justify-between font-sans">
+            <span>ગાળામાં મળ્યા: {matchingPlansForRange.length} દિવસો</span>
+            {matchingPlansForRange.length > 0 && (
+              <span className="text-[9.5px] bg-indigo-600 text-white px-2 py-0.5 rounded-full">
+                {matchingPlansForRange.length} પેજ PDF
+              </span>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={downloadRangePdf}
+            disabled={matchingPlansForRange.length === 0}
+            className="w-full flex items-center justify-center gap-1.5 py-2.5 px-3 bg-indigo-900 hover:bg-indigo-950 text-white font-extrabold rounded-xl text-xs sm:text-sm shadow-md transition disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5 shrink-0" />
+            સંયુક્ત PDF ડાઉનલોડ કરો
+          </button>
+        </div>
+      </div>
+
+      {/* List of Saved Plans (History List) */}
+      <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+        <h3 className="text-sm font-bold text-indigo-950 uppercase tracking-wider mb-3 flex items-center gap-1.5 font-display border-b border-slate-100 pb-2">
+          <ClipboardList className="w-4 h-4 text-indigo-700" />
+          સેવ કરેલ આયોજન ઇતિહાસ ({savedPlans.length})
+        </h3>
+        
+        {savedPlans.length === 0 ? (
+          <div className="flex flex-col items-center justify-center text-center p-6 border-2 border-dashed border-slate-200 rounded-xl bg-slate-50/50">
+            <ClipboardList className="w-6 h-6 text-slate-300 mb-1" />
+            <p className="text-xs text-slate-400 font-bold">કોઈ ઈતિહાસ રેકોર્ડ મળ્યો નથી.</p>
+          </div>
+        ) : (
+          <div className="space-y-2 max-h-[220px] overflow-y-auto pr-1">
+            {savedPlans.map((plan) => (
+              <div 
+                key={plan.date} 
+                className="flex items-center justify-between p-2 rounded-lg bg-slate-50 hover:bg-indigo-50/50 border border-slate-200/60 transition"
+              >
+                <div className="flex flex-col">
+                  <span className="text-xs font-bold text-slate-800">
+                    📅 {formatDateGujarati(plan.date)}
+                  </span>
+                  <span className="text-[9px] font-semibold text-indigo-700 bg-indigo-50 px-1 py-0.5 rounded border border-indigo-100 mt-1 max-w-max">
+                    {plan.meta.dayOfWeek}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      loadSavedPlan(plan);
+                      setActiveStep(2); // Jump to editor on load!
+                      setStatusMsg({ type: "success", msg: `${formatDateGujarati(plan.date)} નું આયોજન કોષ્ટકમાં સફળતાપૂર્વક લોડ કરવામાં આવ્યું છે!` });
+                    }}
+                    className="p-1.5 bg-indigo-50 hover:bg-indigo-150 text-indigo-700 rounded-md transition border border-indigo-100 cursor-pointer"
+                    title="કોષ્ટક માં ખોલો"
+                  >
+                    <FolderOpen className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => deleteSavedPlan(plan.date)}
+                    className="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-md transition border border-rose-100 cursor-pointer"
+                    title="કાઢી નાખો"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Dynamic Render: Modal / Offscreen Responsive Container */}
+      <div 
+        className={showPreviewModal 
+          ? "fixed inset-0 bg-slate-950/85 backdrop-blur-sm z-50 flex items-center justify-center p-2 sm:p-4 overflow-y-auto no-print" 
+          : "absolute opacity-0 pointer-events-none -left-[9999px] -top-[9999px] overflow-hidden no-print"
+        }
+      >
+        <div 
+          className="relative bg-slate-100 rounded-3xl max-w-4xl w-full p-4 md:p-6 lg:p-8 max-h-[96vh] overflow-y-auto flex flex-col items-center shadow-2xl border border-indigo-950/20"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {/* Modal Header */}
+          <div className="w-full flex items-center justify-between mb-4 pb-3 border-b border-slate-200/80">
+            <div className="flex items-center gap-2">
+              <span className="w-1.5 h-6 bg-indigo-650 rounded-full inline-block"></span>
+              <h3 className="text-sm sm:text-base md:text-lg font-extrabold text-indigo-950 font-display">
+                દૈનિક આયોજન પોથી - પ્રીવ્યુ પત્રક
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowPreviewModal(false)}
+              className="p-2 px-4 bg-rose-600 hover:bg-rose-700 text-white font-extrabold rounded-xl text-xs transition duration-150 cursor-pointer shadow-md select-none"
+            >
+              પૂર્ણ કરો (Close) ❌
+            </button>
+          </div>
+
+          {/* Exact A4 scaling viewport frame */}
+          <div className="w-full overflow-x-auto bg-slate-200/40 p-2 sm:p-4 rounded-2xl border border-slate-300 flex justify-center max-h-[70vh] shadow-inner mb-4 overflow-y-auto">
+            
+            {/* Visual A4 paper preview node */}
+            <div 
+              ref={printAreaRef}
+              id="print-a4-preview-node"
+              className="print-preview-a4 w-[794px] h-[1123px] bg-white text-[13px] leading-relaxed p-[32px] shadow-2xl relative flex flex-col justify-between select-none shrink-0"
+              style={{
+                fontFamily: '"Anek Gujarati", "Inter", sans-serif',
+              }}
+            >
+              {/* Header info */}
+              <div>
+                <div className="border-4 text-center rounded-xl mb-4 relative overflow-hidden font-sans" style={{ borderColor: "#312e81", backgroundColor: "#f5f7ff", padding: "10px" }}>
+                  <h2 className="text-3xl font-extrabold text-indigo-950 font-display tracking-tight mb-1">
+                    દૈનિક આયોજન પોથી
+                  </h2>
+                  
+                  <p className="text-sm font-bold text-slate-700 tracking-wide mb-1 flex items-center justify-center gap-1">
+                    <span className="text-indigo-800 font-extrabold mr-1">શાળા:</span> {meta.schoolName || "(શાળાનું નામ)"}
+                  </p>
+                  
+                  <p className="text-xs font-bold text-slate-500 flex items-center justify-center gap-1">
+                    વિષય શિક્ષક: <span className="text-indigo-950 font-extrabold text-[13px]">{meta.teacherName || "(તમારું નામ)"}</span>
+                  </p>
+                </div>
+
+                {/* Date / Day strip */}
+                <div className="grid grid-cols-2 bg-gradient-to-r from-blue-900 to-indigo-950 text-white font-extrabold px-4 py-2.5 rounded-lg mb-3 shadow-md font-sans">
+                  <div>શિક્ષણ તારીખ: <span className="text-amber-400">{formatDateGujarati(meta.date)}</span></div>
+                  <div className="text-right">શિક્ષણ વાર: <span className="text-amber-400">{meta.dayOfWeek || "—"}</span></div>
+                </div>
+
+                {/* 8 Period Preview Table */}
+                <div className="border border-indigo-950 rounded-lg overflow-hidden shadow-sm font-sans">
+                  <table className="w-full text-left border-collapse text-indigo-950">
+                    <thead>
+                      <tr className="bg-indigo-950 text-white font-extrabold text-xs">
+                        <th className="py-2.5 px-2 text-center border-r border-white w-[6%]">તાસ</th>
+                        <th className="py-2.5 px-2 text-center border-r border-white w-[14%]">ધોરણ / વિષય</th>
+                        <th className="py-2.5 px-3 border-r border-white w-[18%]">પ્રકરણ / પાઠ</th>
+                        <th className="py-2.5 px-3 border-r border-white w-[46%]">શીખવવાનો મુદ્દો અને અધ્યયન નિષ્પત્તિ</th>
+                        <th className="py-2.5 px-3 w-[16%]">શૈક્ષણિક સાધનો</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rows.map((row, rIdx) => {
+                        const bg = rIdx % 2 === 0 ? "#ffffff" : "#f8fafc";
+                        const hasContent = !!(row.subject || row.topic);
+                        
+                        return (
+                          <tr key={row.periodNo} style={{ backgroundColor: bg }} className="border-b border-slate-200 text-[11px] h-[86px]">
+                            <td className="py-2 px-1 text-center font-extrabold border-r border-indigo-950 text-indigo-900 bg-slate-50 text-[11.5px]">
+                              {row.periodNo}
+                            </td>
+                            <td className="py-2 px-1 text-center font-extrabold border-r border-indigo-950 leading-tight">
+                              {hasContent ? (
+                                <>
+                                  <div className="text-[9.5px] text-indigo-700 font-bold mb-0.5 font-sans">ધોરણ {row.standard}</div>
+                                  <div className="text-[11px] text-slate-900 font-extrabold font-sans">{row.subject}</div>
+                                </>
+                              ) : <span className="text-slate-300 font-normal">—</span>}
+                            </td>
+                            <td className="py-2 px-2.5 font-bold border-r border-indigo-950 text-slate-800 leading-snug font-sans">
+                              {row.chapter ? row.chapter : <span className="text-slate-300 font-normal">—</span>}
+                            </td>
+                            <td className="py-2 px-3 border-r border-indigo-950 text-slate-800 leading-snug font-sans">
+                              {hasContent ? (
+                                <>
+                                  <div className="font-extrabold text-slate-950 text-[11px]">
+                                    {row.topic} {row.teachingTime ? `(સમય: ${row.teachingTime})` : ""}
+                                  </div>
+                                  {row.learningOutcome && (
+                                    <div className="text-[9px] text-emerald-700/90 font-medium border-t border-dashed border-slate-200 mt-1 pt-1">
+                                      <span className="font-bold text-emerald-800">અધ્યયન નિષ્પત્તિ:</span> {row.learningOutcome}
+                                    </div>
+                                  )}
+                                </>
+                              ) : <span className="text-slate-300 font-normal">—</span>}
+                            </td>
+                            <td className="py-2 px-2.5 text-center font-bold text-slate-700 leading-snug font-sans">
+                              {row.teachingAid ? (
+                                <div className="text-[10px] text-amber-800 font-extrabold leading-snug">
+                                  {row.teachingAid}
+                                </div>
+                              ) : <span className="text-slate-300 font-normal">—</span>}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Footer signatures */}
+              <div className="mt-auto w-full">
+                <div className="text-center text-[10px] text-slate-400 font-bold mb-7 border-t border-slate-150 pt-2 flex items-center justify-between font-sans">
+                  <span>* સંયુક્ત દૈનિક પાઠ આયોજન અહેવાલ (પત્રક પેજ ૧)</span>
+                  <span>પત્રક આઈડી: LP-{meta.date?.replace(/-/g, "")}</span>
+                </div>
+
+                <div className="flex justify-between items-end px-4 font-sans">
+                  <div className="text-center">
+                    <div className="w-[130px] mb-1.5" style={{ borderBottom: "1.5px solid #1e1b4b" }}></div>
+                    <p className="text-[11px] font-bold text-slate-800">શિક્ષકની સહી</p>
+                    <p className="text-[9.5px] text-indigo-700 font-extrabold">{meta.teacherName}</p>
+                  </div>
+                  
+                  <div className="text-center">
+                    <div className="w-[130px] mb-1.5" style={{ borderBottom: "1.5px solid #1e1b4b" }}></div>
+                    <p className="text-[11px] font-bold text-slate-800">આચાર્યશ્રીની સહી</p>
+                    <p className="text-[9.5px] text-slate-400">{meta.schoolName || "સરકારી શાળા"}</p>
+                  </div>
+                </div>
+              </div>
+
+            </div>
+          </div>
+
+          {/* Modal Footer */}
+          <div className="w-full flex flex-col sm:flex-row items-center justify-between gap-3 pt-3 border-t border-slate-200">
+            <span className="text-xs font-bold text-slate-500">
+              * A4 સિંગલ પેજ આયોજન સેટિંગ્સ
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={downloadLessonPlanPdf}
+                className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-900 font-extrabold rounded-xl transition text-xs sm:text-sm cursor-pointer shadow-md"
+              >
+                પ્રિન્ટ PDF સેવ કરો
+              </button>
+              <button
+                type="button"
+                onClick={triggerDirectPrint}
+                className="px-4 py-2 bg-indigo-650 hover:bg-indigo-700 text-white font-extrabold rounded-xl transition text-xs sm:text-sm cursor-pointer shadow-md"
+              >
+                ડાયરેક્ટ પ્રિન્ટ
+              </button>
+            </div>
+          </div>
+
+        </div>
+      </div>
+
+      {/* Step 3 navigation back control */}
+      <div className="flex items-center mt-6 border-t border-slate-200 pt-6 no-print">
+        <button
+          type="button"
+          onClick={() => setActiveStep(2)}
+          className="w-full sm:w-auto px-6 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl flex items-center justify-center gap-2 text-sm transition-all cursor-pointer"
+        >
+          <ArrowLeft className="w-4 h-4 shrink-0" />
+          પાછા આયોજન કોષ્ટક પેજ પર જાઓ
+        </button>
+      </div>
+
+    </div>
+  );
+};
