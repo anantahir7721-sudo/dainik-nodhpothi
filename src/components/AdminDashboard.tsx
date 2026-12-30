@@ -1,657 +1,669 @@
-import React, { useState, useEffect } from "react";
-import { 
-  Users, 
-  FileSpreadsheet, 
-  Check, 
-  X, 
-  ArrowLeft, 
-  RefreshCw, 
-  Trash2, 
-  Upload, 
-  Database,
+import React, { useState, useEffect, useMemo } from 'react';
+import {
+  ShieldCheck,
+  Users,
+  QrCode,
+  CheckCircle2,
+  XCircle,
+  Clock,
   Search,
-  BookOpen,
-  Info,
+  RefreshCw,
+  ArrowLeft,
+  Loader2,
+  Eye,
+  X,
+  Lock,
+  Unlock,
   AlertCircle,
-  Edit2,
-  Save,
-  CheckCircle,
-  Download
-} from "lucide-react";
-import { DatabaseRow } from "../types";
-
-interface AdminUser {
-  phone: string;
-  name: string;
-  schoolName: string;
-  subjects: string[];
-  upiRef: string;
-  status: "pending" | "approved" | "rejected";
-  createdAt: string;
-}
+  UserPlus,
+} from 'lucide-react';
+import {
+  arrayUnion,
+  collection,
+  deleteDoc,
+  doc,
+  getDocs,
+  limit,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  writeBatch,
+} from 'firebase/firestore';
+import { db, handleFirestoreError, OperationType } from '../firebase';
+import {
+  ADMIN_BOOTSTRAP_EMAIL,
+  PURCHASABLE_SUBJECTS,
+  PaymentRequestDoc,
+  UserProfileDoc,
+  formatTimestampGujarati,
+} from '../utils/accessControl';
 
 interface AdminDashboardProps {
-  adminToken: string;
-  onLogout: () => void;
-  subjectsList: string[];
+  adminEmail: string;
+  onClose: () => void;
 }
 
-export const AdminDashboard: React.FC<AdminDashboardProps> = ({
-  adminToken,
-  onLogout,
-  subjectsList,
-}) => {
-  const [users, setUsers] = useState<AdminUser[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [msg, setMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
+export const AdminDashboard: React.FC<AdminDashboardProps> = ({ adminEmail, onClose }) => {
+  const isBootstrappedAdmin = adminEmail.toLowerCase() === ADMIN_BOOTSTRAP_EMAIL.toLowerCase();
 
-  // CSV Upload States
-  const [csvFile, setCsvFile] = useState<File | null>(null);
-  const [parsedRows, setParsedRows] = useState<any[]>([]);
-  const [parsingError, setParsingError] = useState("");
-  const [uploadProgress, setUploadProgress] = useState(false);
+  const [activeTab, setActiveTab] = useState<'payments' | 'users'>('payments');
+  const [statusFilter, setStatusFilter] = useState<'pending' | 'approved' | 'rejected' | 'all'>('pending');
+  const [userSearch, setUserSearch] = useState('');
 
-  // Edit User Profile state
-  const [editingPhone, setEditingPhone] = useState<string | null>(null);
-  const [editName, setEditName] = useState("");
-  const [editSchool, setEditSchool] = useState("");
-  const [editSubjects, setEditSubjects] = useState<string[]>([]);
+  const [payments, setPayments] = useState<PaymentRequestDoc[]>([]);
+  const [users, setUsers] = useState<UserProfileDoc[]>([]);
+  const [adminUids, setAdminUids] = useState<Set<string>>(new Set());
 
-  // Fetch registered users
-  const fetchUsers = async () => {
+  const [loading, setLoading] = useState(true);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
+  const [previewImg, setPreviewImg] = useState<{ url: string; title: string } | null>(null);
+  const [noteById, setNoteById] = useState<Record<string, string>>({});
+
+  const loadAll = async () => {
     setLoading(true);
+    setFeedback(null);
     try {
-      const res = await fetch(`/api/admin/users?token=${adminToken}`);
-      const data = await res.json();
-      if (res.ok) {
-        setUsers(data.users || []);
-      } else {
-        showMsg("error", data.error || "વપરાશકર્તાઓની યાદી મેળવી શકાઈ નથી.");
-      }
-    } catch (e) {
-      showMsg("error", "સર્વર સાથે જોડાણ નિષ્ફળ.");
+      const [paySnap, userSnap, adminSnap] = await Promise.all([
+        getDocs(query(collection(db, 'paymentRequests'), limit(120))),
+        getDocs(query(collection(db, 'users'), limit(200))),
+        getDocs(query(collection(db, 'admins'), limit(50))),
+      ]);
+
+      const payRows: PaymentRequestDoc[] = paySnap.docs
+        .map((d) => ({ id: d.id, ...(d.data() as Omit<PaymentRequestDoc, 'id'>) }))
+        .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
+      setPayments(payRows);
+
+      const userRows: UserProfileDoc[] = userSnap.docs
+        .map((d) => d.data() as UserProfileDoc)
+        .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
+      setUsers(userRows);
+
+      const admSet = new Set<string>();
+      adminSnap.docs.forEach((d) => admSet.add(d.id));
+      setAdminUids(admSet);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, 'paymentRequests/users');
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchUsers();
-  }, [adminToken]);
+    loadAll().catch((err) => {
+      console.error(err);
+      setFeedback({ type: 'error', msg: 'ડેટા લોડ કરવામાં સમસ્યા આવી.' });
+    });
+  }, []);
 
-  const showMsg = (type: "success" | "error", text: string) => {
-    setMsg({ type, text });
-    setTimeout(() => setMsg(null), 5000);
-  };
+  const filteredPayments = useMemo(() => {
+    if (statusFilter === 'all') return payments;
+    return payments.filter((p) => p.status === statusFilter);
+  }, [payments, statusFilter]);
 
-  const downloadDemoCSV = () => {
-    const headers = "Standard,Subject,Chapter,Topic,Learning_Outcome,Teaching_Aid,Homework,Teaching_Time\n";
-    const rows = [
-      '9,ગણિત,પ્રકરણ ૧ સંખ્યા પદ્ધતિ,સંખ્યાઓનો પરિચય,વિદ્યાર્થીઓ વાસ્તવિક સંખ્યાઓ વિશે સમજે છે,સ્માર્ટ બોર્ડ અને ચાર્ટ,સ્વાધ્યાય ૧.૧ ના દાખલા ગણવા,૧ તાસ',
-      '9,ગણિત,પ્રકરણ ૧ સંખ્યા પદ્ધતિ,અસંમેય સંખ્યાઓ,વિદ્યાર્થીઓ અસંમેય સંખ્યાઓ દર્શાવતા શીખે છે,સંખ્યા રેખા પટ્ટી,ચલાવેલ દાખલાનું પુનરાવર્તન,૨ તાસ',
-      '9,વિજ્ઞાન,પ્રકરણ ૧ આપણી આસપાસમાં દ્રવ્ય,દ્રવ્યનો ભૌતિક સ્વભાવ,વિદ્યાર્થીઓ દ્રાર સુધી લાક્ષણિકતાઓ જાણે છે,બીકર અને પ્રવાહી,પાઠ્યપુસ્તકના પ્રશ્નોત્તરી લખવી,૧ તાસ',
-      '9,સામાજિક વિજ્ઞાન,પ્રકરણ ૧ ભારતમાં બ્રિટિશ સત્તાનો ઉદય,પ્લાસીનું યુદ્ધ,વિદ્યાર્થીઓ પ્લાસીના યુદ્ધના કારણો સમજે છે,ઐતિહાસિક નકશો,મુદ્દાસર ટૂંકનોંધ લખવી,૩ તાસ'
-    ].join("\n");
-    
-    const csvContent = "\uFEFF" + headers + rows;
-    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.setAttribute("href", url);
-    link.setAttribute("download", "syllabus_template_demo.csv");
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-  };
-
-  // Approve / Reject actions
-  const handleApproveReject = async (phone: string, action: "approve" | "reject") => {
-    setLoading(true);
-    try {
-      const res = await fetch("/api/admin/approve-user", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token: adminToken, phone, action }),
-      });
-      const data = await res.json();
-      if (res.ok) {
-        showMsg("success", `વપરાશકર્તા સફળતાપૂર્વક ${action === "approve" ? "મંજૂર" : "અસ્વીકાર"} થયો.`);
-        fetchUsers();
-      } else {
-        showMsg("error", data.error || "ક્રિયા નિષ્ફળ.");
-      }
-    } catch (e) {
-      showMsg("error", "સર્વર સમસ્યા.");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Start Edit User mode
-  const startEditUser = (user: AdminUser) => {
-    setEditingPhone(user.phone);
-    setEditName(user.name);
-    setEditSchool(user.schoolName);
-    setEditSubjects(user.subjects);
-  };
-
-  const toggleEditSubject = (subject: string) => {
-    setEditSubjects(prev => 
-      prev.includes(subject) ? prev.filter(s => s !== subject) : [...prev, subject]
-    );
-  };
-
-  // Save modified user profile
-  const saveUserProfile = async (phone: string) => {
-    if (!editName || !editSchool) {
-      showMsg("error", "નામ અને શાળાનું નામ ખાલી રાખી શકાય નહિ.");
-      return;
-    }
-    setLoading(true);
-    try {
-      const res = await fetch("/api/admin/approve-user", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          token: adminToken,
-          phone,
-          action: "update",
-          name: editName,
-          schoolName: editSchool,
-          approvedSubjects: editSubjects
-        }),
-      });
-      const data = await res.json();
-      if (res.ok) {
-        showMsg("success", "પ્રોફાઈલ અપડેટ સફળ!");
-        setEditingPhone(null);
-        fetchUsers();
-      } else {
-        showMsg("error", data.error || "અપડેટ નિષ્ફળ.");
-      }
-    } catch (e) {
-      showMsg("error", "સર્વર કનેક્શન સમસ્યા.");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // CSV pure TypeScript parser (Robust handling of quotes, commas, escapes)
-  const parseCSVText = (text: string) => {
-    const lines = [];
-    let row = [""];
-    let inQuotes = false;
-
-    for (let i = 0; i < text.length; i++) {
-      const char = text[i];
-      const nextChar = text[i + 1];
-
-      if (char === '"') {
-        if (inQuotes && nextChar === '"') {
-          row[row.length - 1] += '"';
-          i++;
-        } else {
-          inQuotes = !inQuotes;
-        }
-      } else if (char === "," && !inQuotes) {
-        row.push("");
-      } else if ((char === "\r" || char === "\n") && !inQuotes) {
-        if (char === "\r" && nextChar === "\n") {
-          i++;
-        }
-        lines.push(row);
-        row = [""];
-      } else {
-        row[row.length - 1] += char;
-      }
-    }
-    if (row.length > 1 || row[0] !== "") {
-      lines.push(row);
-    }
-    return lines;
-  };
-
-  // Handle local CSV file selection
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    setCsvFile(file);
-    setParsingError("");
-    setParsedRows([]);
-
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      try {
-        const text = event.target?.result as string;
-        const rawLines = parseCSVText(text);
-
-        if (rawLines.length < 2) {
-          setParsingError("ફાઇલમાં કોઈ ડેટા નથી અથવા ખોટું ફોર્મેટ છે.");
-          return;
-        }
-
-        // Parse headers and map
-        const headers = rawLines[0].map(h => h.trim().toLowerCase());
-        
-        // Find indices
-        const stdIdx = headers.findIndex(h => h.includes("standard") || h.includes("ધોરણ"));
-        const subIdx = headers.findIndex(h => h.includes("subject") || h.includes("વિષય"));
-        const chpIdx = headers.findIndex(h => h.includes("chapter") || h.includes("પ્રકરણ") || h.includes("પાઠ"));
-        const topIdx = headers.findIndex(h => h.includes("topic") || h.includes("મુદ્દો") || h.includes("મુદ્દા"));
-        const outIdx = headers.findIndex(h => h.includes("outcome") || h.includes("નિષ્પત્તિ") || h.includes("outcome"));
-        const aidIdx = headers.findIndex(h => h.includes("aid") || h.includes("સાધન") || h.includes("સાધનો"));
-        const hwIdx = headers.findIndex(h => h.includes("homework") || h.includes("ગૃહકાર્ય") || h.includes("ગૃહ"));
-        const timeIdx = headers.findIndex(h => h.includes("time") || h.includes("તાસ") || h.includes("સમય") || h.includes("duration") || h.includes("period"));
-
-        if (subIdx === -1 || topIdx === -1) {
-          setParsingError("ન્યૂનતમ 'Subject' (વિષય) અને 'Topic' (મુદ્દો) કોલમ હોવી જ જોઈએ.");
-          return;
-        }
-
-        const objects: DatabaseRow[] = [];
-        for (let idx = 1; idx < rawLines.length; idx++) {
-          const line = rawLines[idx];
-          if (line.length <= 1) continue; // Skip empty rows
-
-          const getVal = (colIdx: number) => colIdx !== -1 && line[colIdx] ? line[colIdx].trim() : "";
-
-          // Auto-infer or default standard to "9" if missing
-          const standardVal = stdIdx !== -1 && line[stdIdx] ? line[stdIdx].trim() : "9";
-
-          if (getVal(subIdx) && getVal(topIdx)) {
-            objects.push({
-              Standard: standardVal,
-              Subject: getVal(subIdx),
-              Chapter: getVal(chpIdx) || "સામાન્ય પ્રકરણ",
-              Topic: getVal(topIdx),
-              Learning_Outcome: getVal(outIdx) || "વિષય શિક્ષણ ચર્ચા",
-              Teaching_Aid: getVal(aidIdx) || "સ્માર્ટ બોર્ડ",
-              Homework: getVal(hwIdx) || "ચલાવેલ મુદ્દાનું પુનરાવર્તન",
-              Teaching_Time: getVal(timeIdx) || "૧ તાસ"
-            });
-          }
-        }
-
-        if (objects.length === 0) {
-          setParsingError("કોઈપણ રજિસ્ટર્ડ પાસ થયેલ રો નથી. કૃપા કરીને કોલમ હેડર્સ ચકાસો.");
-        } else {
-          setParsedRows(objects);
-        }
-      } catch (err) {
-        setParsingError("ફાઇલ રીડિંગમાં ભૂલ આવી છે.");
-      }
-    };
-    reader.readAsText(file, "utf-8");
-  };
-
-  // Upload Syllabus to Server
-  const handleSyllabusUpload = async () => {
-    if (parsedRows.length === 0) return;
-    setUploadProgress(true);
-
-    try {
-      const res = await fetch("/api/admin/upload-subjects", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token: adminToken, rows: parsedRows }),
-      });
-      const data = await res.json();
-      setUploadProgress(false);
-
-      if (res.ok) {
-        showMsg("success", `શિક્ષણ અભ્યાસક્રમ અપલોડ પૂર્ણ! કુલ ${data.count} મુદ્દાઓ સમગ્ર વપરાશકર્તાઓને પુશ કરાયા છે. 🔥`);
-        setCsvFile(null);
-        setParsedRows([]);
-      } else {
-        showMsg("error", data.error || "અપલોડ દરમિયાન ભૂલ આવી.");
-      }
-    } catch (e) {
-      setUploadProgress(false);
-      showMsg("error", "સર્વર સાથે અપલોડ કનેક્શન કટીંગ.");
-    }
-  };
-
-  // Filtered Users
-  const filteredUsers = users.filter(u => 
-    u.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    u.phone.includes(searchQuery) ||
-    u.upiRef.includes(searchQuery) ||
-    u.schoolName.toLowerCase().includes(searchQuery.toLowerCase())
+  const pendingCount = useMemo(
+    () => payments.filter((p) => p.status === 'pending').length,
+    [payments]
   );
 
+  const filteredUsers = useMemo(() => {
+    const q = userSearch.trim().toLowerCase();
+    if (!q) return users;
+    return users.filter(
+      (u) =>
+        (u.displayName || '').toLowerCase().includes(q) ||
+        (u.email || '').toLowerCase().includes(q) ||
+        (u.schoolName || '').toLowerCase().includes(q)
+    );
+  }, [users, userSearch]);
+
+  const handleApprovePayment = async (req: PaymentRequestDoc) => {
+    setBusyId(req.id);
+    setFeedback(null);
+    const note = (noteById[req.id] || 'પેમેન્ટ ચકાસાઈ ગયું. વિષય અનલોક કરેલ છે.').trim().slice(0, 300);
+    try {
+      const batch = writeBatch(db);
+      const payRef = doc(db, 'paymentRequests', req.id);
+      batch.update(payRef, {
+        status: 'approved',
+        adminNote: note,
+        reviewedAt: serverTimestamp(),
+        reviewedBy: adminEmail,
+        updatedAt: serverTimestamp(),
+      });
+      const userRef = doc(db, 'users', req.userId);
+      batch.update(userRef, {
+        unlockedSubjects: arrayUnion(...req.subjects),
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+
+      setPayments((prev) =>
+        prev.map((p) => (p.id === req.id ? { ...p, status: 'approved', adminNote: note, reviewedBy: adminEmail } : p))
+      );
+      setUsers((prev) =>
+        prev.map((u) => {
+          if (u.uid !== req.userId) return u;
+          const next = Array.from(new Set([...(u.unlockedSubjects || []), ...req.subjects]));
+          return { ...u, unlockedSubjects: next };
+        })
+      );
+      setFeedback({
+        type: 'success',
+        msg: `${req.userName || req.userEmail} માટે [${req.subjects.join(', ')}] સફળતાપૂર્વક અનલોક થઈ ગયા!`,
+      });
+    } catch (err) {
+      console.error(err);
+      setFeedback({
+        type: 'error',
+        msg: 'મંજૂર કરવામાં સમસ્યા આવી. કૃપા કરીને ફરી પ્રયત્ન કરો.',
+      });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleRejectPayment = async (req: PaymentRequestDoc) => {
+    setBusyId(req.id);
+    setFeedback(null);
+    const note = (noteById[req.id] || 'પેમેન્ટ સ્ક્રીનશોટ માન્ય નથી. કૃપા કરીને સાચો સ્ક્રીનશોટ ફરી મોકલો.').trim().slice(0, 300);
+    try {
+      await updateDoc(doc(db, 'paymentRequests', req.id), {
+        status: 'rejected',
+        adminNote: note,
+        reviewedAt: serverTimestamp(),
+        reviewedBy: adminEmail,
+        updatedAt: serverTimestamp(),
+      });
+      setPayments((prev) =>
+        prev.map((p) => (p.id === req.id ? { ...p, status: 'rejected', adminNote: note, reviewedBy: adminEmail } : p))
+      );
+      setFeedback({
+        type: 'success',
+        msg: `${req.userName || req.userEmail} ની વિનંતી નામંજૂર કરવામાં આવી.`,
+      });
+    } catch (err) {
+      console.error(err);
+      setFeedback({ type: 'error', msg: 'નામંજૂર કરવામાં સમસ્યા આવી.' });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleToggleUserSubject = async (user: UserProfileDoc, subject: string) => {
+    setBusyId(`${user.uid}_${subject}`);
+    setFeedback(null);
+    const current = Array.isArray(user.unlockedSubjects) ? user.unlockedSubjects : [];
+    const isUnlocked = current.includes(subject);
+    const next = isUnlocked
+      ? current.filter((s) => s !== subject)
+      : [...current, subject];
+    try {
+      await updateDoc(doc(db, 'users', user.uid), {
+        unlockedSubjects: next,
+        updatedAt: serverTimestamp(),
+      });
+      setUsers((prev) =>
+        prev.map((u) => (u.uid === user.uid ? { ...u, unlockedSubjects: next } : u))
+      );
+      setFeedback({
+        type: 'success',
+        msg: `${user.displayName || user.email} માટે '${subject}' ${isUnlocked ? 'લોક' : 'અનલોક'} કરવામાં આવ્યું.`,
+      });
+    } catch (err) {
+      console.error(err);
+      setFeedback({ type: 'error', msg: 'વિષય બદલવામાં સમસ્યા આવી.' });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleToggleAdminRole = async (user: UserProfileDoc) => {
+    if (!isBootstrappedAdmin || user.email.toLowerCase() === ADMIN_BOOTSTRAP_EMAIL.toLowerCase()) {
+      return;
+    }
+    setBusyId(`admin_${user.uid}`);
+    setFeedback(null);
+    const currentlyAdmin = adminUids.has(user.uid);
+    try {
+      if (currentlyAdmin) {
+        await deleteDoc(doc(db, 'admins', user.uid));
+        setAdminUids((prev) => {
+          const next = new Set(prev);
+          next.delete(user.uid);
+          return next;
+        });
+        setFeedback({ type: 'success', msg: `${user.email} ને એડમિન પરથી હટાવેલ છે.` });
+      } else {
+        await setDoc(doc(db, 'admins', user.uid), {
+          email: user.email,
+          createdAt: serverTimestamp(),
+        });
+        setAdminUids((prev) => new Set(prev).add(user.uid));
+        setFeedback({ type: 'success', msg: `${user.email} ને એડમિન બનાવેલ છે.` });
+      }
+    } catch (err) {
+      console.error(err);
+      setFeedback({ type: 'error', msg: 'એડમિન રોલ અપડેટ કરવામાં સમસ્યા આવી.' });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   return (
-    <div className="min-h-screen bg-slate-900 text-slate-100 p-4 md:p-8 select-none font-sans no-print">
-      
-      {/* Header Bar */}
-      <div className="max-w-7xl mx-auto flex flex-col md:flex-row md:items-center md:justify-between border-b border-slate-800 pb-6 mb-8 gap-4">
-        <div>
-          <div className="flex items-center gap-2 mb-1">
-            <span className="bg-indigo-500/10 text-indigo-400 text-xs px-2.5 py-1 rounded-full border border-indigo-500/20 font-bold uppercase tracking-widest">એડમિન કંટ્રોલ પેનલ</span>
-            <span className="bg-emerald-500/10 text-emerald-400 text-xs px-2.5 py-1 rounded-full border border-emerald-500/20 font-bold uppercase">સક્રિય</span>
+    <div className="min-h-screen bg-slate-50 font-sans pb-16">
+      {/* Top Bar */}
+      <header className="bg-gradient-to-r from-indigo-950 via-indigo-900 to-slate-900 text-white shadow-lg sticky top-0 z-30">
+        <div className="max-w-7xl mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-amber-400/20 border border-amber-300/40 flex items-center justify-center">
+              <ShieldCheck className="w-5 h-5 text-amber-300" />
+            </div>
+            <div>
+              <h1 className="text-lg sm:text-xl font-extrabold font-display">
+                એડમિન કંટ્રોલ પેનલ
+              </h1>
+              <p className="text-[11px] text-indigo-200">{adminEmail}</p>
+            </div>
           </div>
-          <h1 className="text-2xl md:text-3xl font-extrabold text-white flex items-center gap-2 font-display">
-            <Database className="w-8 h-8 text-indigo-400 shrink-0" />
-            આયોજન પોથી એડમિન ડેશબોર્ડ
-          </h1>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={loadAll}
+              disabled={loading}
+              className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+            >
+              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+              રીફ્રેશ
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-black flex items-center gap-1.5 cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              પ્લાનર પર પાછા
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="max-w-7xl mx-auto px-4 mt-6 space-y-5">
+        {/* Quick Stats */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm">
+            <span className="text-xs font-bold text-slate-500">બાકી પેમેન્ટ</span>
+            <p className="text-2xl font-black text-amber-600 mt-1">{pendingCount}</p>
+          </div>
+          <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm">
+            <span className="text-xs font-bold text-slate-500">કુલ વિનંતીઓ</span>
+            <p className="text-2xl font-black text-indigo-900 mt-1">{payments.length}</p>
+          </div>
+          <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm">
+            <span className="text-xs font-bold text-slate-500">કુલ શિક્ષકો</span>
+            <p className="text-2xl font-black text-emerald-700 mt-1">{users.length}</p>
+          </div>
+          <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm">
+            <span className="text-xs font-bold text-slate-500">મંજૂર આવક</span>
+            <p className="text-2xl font-black text-slate-900 mt-1">
+              ₹
+              {payments
+                .filter((p) => p.status === 'approved')
+                .reduce((sum, p) => sum + (Number(p.amount) || 0), 0)}
+            </p>
+          </div>
         </div>
 
-        <div className="flex items-center gap-3">
+        {/* Navigation Tabs */}
+        <div className="flex flex-wrap gap-2 bg-white p-2 rounded-2xl border border-slate-200 shadow-sm">
           <button
             type="button"
-            onClick={fetchUsers}
-            className="p-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white rounded-xl transition cursor-pointer"
-            title="રિફ્રેશ કરો"
+            onClick={() => setActiveTab('payments')}
+            className={`flex-1 sm:flex-none px-5 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 cursor-pointer ${
+              activeTab === 'payments'
+                ? 'bg-indigo-600 text-white shadow-sm'
+                : 'text-slate-600 hover:bg-slate-100'
+            }`}
           >
-            <RefreshCw className={`w-5 h-5 ${loading ? "animate-spin" : ""}`} />
+            <QrCode className="w-4 h-4" />
+            પેમેન્ટ વિનંતીઓ ({pendingCount} બાકી)
           </button>
           <button
             type="button"
-            onClick={onLogout}
-            className="px-5 py-2.5 bg-rose-600 hover:bg-rose-700 text-white font-extrabold text-sm rounded-xl transition shadow-md flex items-center gap-2 cursor-pointer"
+            onClick={() => setActiveTab('users')}
+            className={`flex-1 sm:flex-none px-5 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 cursor-pointer ${
+              activeTab === 'users'
+                ? 'bg-indigo-600 text-white shadow-sm'
+                : 'text-slate-600 hover:bg-slate-100'
+            }`}
           >
-            <ArrowLeft className="w-4 h-4 shrink-0" />
-            એડમિનિસ્ટ્રેટ લોગઆઉટ
+            <Users className="w-4 h-4" />
+            શિક્ષકો &amp; વિષય અનલોક ({users.length})
           </button>
         </div>
-      </div>
 
-      {/* Message Notifications */}
-      {msg && (
-        <div className={`max-w-7xl mx-auto mb-6 p-4 rounded-xl border flex items-start gap-3 text-sm font-bold ${
-          msg.type === "success" 
-            ? "bg-emerald-950/40 text-emerald-400 border-emerald-800" 
-            : "bg-rose-950/40 text-rose-400 border-rose-800"
-        }`}>
-          {msg.type === "success" ? <CheckCircle className="w-5 h-5 shrink-0 mt-0.5" /> : <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />}
-          <span>{msg.text}</span>
-        </div>
-      )}
+        {feedback && (
+          <div
+            className={`p-3.5 rounded-2xl border text-xs sm:text-sm font-bold flex items-center gap-2 ${
+              feedback.type === 'success'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                : 'bg-rose-50 border-rose-200 text-rose-800'
+            }`}
+          >
+            {feedback.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            ) : (
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+            )}
+            <span>{feedback.msg}</span>
+          </div>
+        )}
 
-      {/* Main Grid: Left Panel (User Approvals), Right Panel (Syllabus CSV Upload) */}
-      <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-8">
-        
-        {/* Users Management Section (Left 8 Columns) */}
-        <div className="lg:col-span-8 bg-slate-950 p-6 rounded-3xl border border-slate-800/80 flex flex-col">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between border-b border-slate-800 pb-4 mb-6 gap-3">
-            <h2 className="text-lg font-bold text-white flex items-center gap-2">
-              <Users className="w-5 h-5 text-indigo-400 shrink-0" />
-              શિક્ષક લાઇસન્સ અને મંજૂરી વ્યવસ્થાપન ({filteredUsers.length} નોંધણીઓ)
-            </h2>
-            <div className="relative w-full sm:w-64">
-              <Search className="absolute left-3 top-2.5 text-slate-500 w-4 h-4" />
+        {loading ? (
+          <div className="bg-white rounded-2xl p-12 border border-slate-200 flex items-center justify-center gap-2 text-slate-500 text-sm font-bold">
+            <Loader2 className="w-5 h-5 animate-spin text-indigo-600" />
+            ડેટા લોડ થઈ રહ્યો છે...
+          </div>
+        ) : activeTab === 'payments' ? (
+          <div className="space-y-4">
+            {/* Filter Pills */}
+            <div className="flex flex-wrap gap-2">
+              {(
+                [
+                  { id: 'pending', label: 'ચકાસણી બાકી' },
+                  { id: 'approved', label: 'મંજૂર' },
+                  { id: 'rejected', label: 'નામંજૂર' },
+                  { id: 'all', label: 'બધા' },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setStatusFilter(f.id)}
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold border cursor-pointer ${
+                    statusFilter === f.id
+                      ? 'bg-indigo-900 text-white border-indigo-900'
+                      : 'bg-white text-slate-700 border-slate-200 hover:border-indigo-300'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+
+            {filteredPayments.length === 0 ? (
+              <div className="bg-white rounded-2xl p-10 border border-slate-200 text-center text-sm text-slate-500 font-medium">
+                આ કેટેગરીમાં કોઈ પેમેન્ટ વિનંતી નથી.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                {filteredPayments.map((req) => (
+                  <div
+                    key={req.id}
+                    className="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm space-y-3"
+                  >
+                    <div className="flex items-start gap-3">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPreviewImg({
+                            url: req.screenshotDataUrl,
+                            title: `${req.userName} • ₹${req.amount}`,
+                          })
+                        }
+                        className="relative w-24 h-24 rounded-xl overflow-hidden border border-slate-200 bg-slate-100 shrink-0 group cursor-pointer"
+                        title="મોટો સ્ક્રીનશોટ જુઓ"
+                      >
+                        <img
+                          src={req.screenshotDataUrl}
+                          alt="Screenshot"
+                          className="w-full h-full object-cover"
+                        />
+                        <span className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white">
+                          <Eye className="w-5 h-5" />
+                        </span>
+                      </button>
+
+                      <div className="flex-1 min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <h3 className="text-sm font-extrabold text-slate-900 truncate">
+                            {req.userName || 'શિક્ષક'}
+                          </h3>
+                          <span
+                            className={`px-2.5 py-0.5 rounded-full text-[11px] font-black inline-flex items-center gap-1 ${
+                              req.status === 'approved'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : req.status === 'rejected'
+                                ? 'bg-rose-100 text-rose-800'
+                                : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            {req.status === 'approved' && <CheckCircle2 className="w-3 h-3" />}
+                            {req.status === 'pending' && <Clock className="w-3 h-3" />}
+                            {req.status === 'rejected' && <XCircle className="w-3 h-3" />}
+                            {req.status === 'approved'
+                              ? 'મંજૂર'
+                              : req.status === 'rejected'
+                              ? 'નામંજૂર'
+                              : 'બાકી'}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-600 truncate">{req.userEmail}</p>
+                        {req.schoolName && (
+                          <p className="text-[11px] text-slate-500 truncate">{req.schoolName}</p>
+                        )}
+                        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                          <span className="px-2 py-0.5 rounded-lg bg-indigo-100 text-indigo-900 text-xs font-black">
+                            ₹{req.amount}
+                          </span>
+                          {req.subjects.map((s) => (
+                            <span
+                              key={s}
+                              className="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-800 text-[11px] font-bold"
+                            >
+                              {s}
+                            </span>
+                          ))}
+                        </div>
+                        <p className="text-[11px] text-slate-500">
+                          {formatTimestampGujarati(req.createdAt)}
+                          {req.upiRef ? ` • UTR: ${req.upiRef}` : ''}
+                        </p>
+                      </div>
+                    </div>
+
+                    {req.status === 'pending' ? (
+                      <div className="space-y-2 pt-2 border-t border-slate-100">
+                        <input
+                          type="text"
+                          value={noteById[req.id] || ''}
+                          onChange={(e) =>
+                            setNoteById((prev) => ({ ...prev, [req.id]: e.target.value }))
+                          }
+                          placeholder="એડમિન નોંધ (મરજિયાત)..."
+                          className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-medium outline-none focus:border-indigo-500"
+                        />
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            disabled={busyId === req.id}
+                            onClick={() => handleApprovePayment(req)}
+                            className="py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                          >
+                            {busyId === req.id ? (
+                              <Loader2 className="w-4 h-4 animate-spin" />
+                            ) : (
+                              <CheckCircle2 className="w-4 h-4" />
+                            )}
+                            મંજૂર &amp; અનલોક
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyId === req.id}
+                            onClick={() => handleRejectPayment(req)}
+                            className="py-2.5 px-3 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                          >
+                            <XCircle className="w-4 h-4" />
+                            નામંજૂર
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      req.adminNote && (
+                        <div className="text-[11px] bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-700">
+                          <strong>નોંધ:</strong> {req.adminNote}
+                        </div>
+                      )
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <div className="relative max-w-md">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
               <input
                 type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="નામ, ફોન, UPI Ref..."
-                className="w-full bg-slate-900 border border-slate-800 rounded-xl pl-9 pr-4 py-2 text-xs font-bold text-slate-200 focus:outline-none focus:border-indigo-500 transition placeholder-slate-600"
+                value={userSearch}
+                onChange={(e) => setUserSearch(e.target.value)}
+                placeholder="નામ, ઈમેલ અથવા શાળા શોધો..."
+                className="w-full bg-white border border-slate-200 rounded-xl pl-10 pr-4 py-2.5 text-xs sm:text-sm font-medium outline-none focus:border-indigo-500"
               />
             </div>
-          </div>
 
-          {/* Users List Container */}
-          {loading && users.length === 0 ? (
-            <div className="py-20 text-center text-slate-500 font-bold">વિગતો લોડ થઈ રહી છે...</div>
-          ) : filteredUsers.length === 0 ? (
-            <div className="py-20 text-center text-slate-600 font-bold">કોઈ રજીસ્ટ્રેશન રેકોર્ડ મળ્યો નથી.</div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-slate-800 text-[10px] text-slate-500 uppercase tracking-wider font-bold">
-                    <th className="py-3 px-2">શિક્ષક / શાળા</th>
-                    <th className="py-3 px-2">મોબાઇલ નંબર</th>
-                    <th className="py-3 px-2">પસંદ કરેલ વિષયો</th>
-                    <th className="py-3 px-2">UPI Transaction ID</th>
-                    <th className="py-3 px-2 text-center">સ્ટેટસ</th>
-                    <th className="py-3 px-2 text-right">ક્રિયા</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-800/60 text-xs">
-                  {filteredUsers.map((user) => (
-                    <tr key={user.phone} className="hover:bg-slate-900/40 transition">
-                      <td className="py-3.5 px-2">
-                        {editingPhone === user.phone ? (
-                          <div className="space-y-1.5 w-44">
-                            <input 
-                              type="text" 
-                              value={editName} 
-                              onChange={e => setEditName(e.target.value)}
-                              className="bg-slate-800 text-white px-2 py-1 rounded text-xs font-bold w-full border border-slate-700" 
-                            />
-                            <input 
-                              type="text" 
-                              value={editSchool} 
-                              onChange={e => setEditSchool(e.target.value)}
-                              className="bg-slate-800 text-white px-2 py-1 rounded text-[11px] w-full border border-slate-700" 
-                            />
-                          </div>
-                        ) : (
-                          <div>
-                            <div className="font-extrabold text-slate-100">{user.name}</div>
-                            <div className="text-[10px] text-slate-500 mt-0.5">{user.schoolName}</div>
-                          </div>
+            <div className="space-y-3">
+              {filteredUsers.map((u) => {
+                const unlocked = Array.isArray(u.unlockedSubjects) ? u.unlockedSubjects : [];
+                const isThisAdmin =
+                  u.email.toLowerCase() === ADMIN_BOOTSTRAP_EMAIL.toLowerCase() ||
+                  adminUids.has(u.uid);
+
+                return (
+                  <div
+                    key={u.uid}
+                    className="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm space-y-3"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="text-sm font-extrabold text-slate-900">
+                            {u.displayName || 'શિક્ષક'}
+                          </h3>
+                          {isThisAdmin && (
+                            <span className="px-2 py-0.5 rounded-full bg-indigo-900 text-amber-300 text-[10px] font-black">
+                              ADMIN
+                            </span>
+                          )}
+                          {u.demoUsed ? (
+                            <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-bold">
+                              ડેમો: {u.demoSubject} ({u.demoStartDate} → {u.demoEndDate})
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-bold">
+                              ડેમો બાકી
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-600 mt-0.5">
+                          {u.email}
+                          {u.schoolName ? ` • ${u.schoolName}` : ''}
+                        </p>
+                      </div>
+
+                      {isBootstrappedAdmin &&
+                        u.email.toLowerCase() !== ADMIN_BOOTSTRAP_EMAIL.toLowerCase() && (
+                          <button
+                            type="button"
+                            disabled={busyId === `admin_${u.uid}`}
+                            onClick={() => handleToggleAdminRole(u)}
+                            className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold border flex items-center gap-1 cursor-pointer ${
+                              adminUids.has(u.uid)
+                                ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                : 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                            }`}
+                          >
+                            <UserPlus className="w-3.5 h-3.5" />
+                            {adminUids.has(u.uid) ? 'એડમિન હટાવો' : 'એડમિન બનાવો'}
+                          </button>
                         )}
-                      </td>
-                      <td className="py-3.5 px-2 font-mono font-bold text-slate-400">{user.phone}</td>
-                      <td className="py-3.5 px-2">
-                        {editingPhone === user.phone ? (
-                          <div className="flex flex-wrap gap-1 max-w-xs">
-                            {subjectsList.filter(s => s !== "અન્ય").map(subj => {
-                              const sel = editSubjects.includes(subj);
-                              return (
-                                <button
-                                  key={subj}
-                                  type="button"
-                                  onClick={() => toggleEditSubject(subj)}
-                                  className={`px-2 py-0.5 rounded text-[9.5px] font-bold ${
-                                    sel ? "bg-indigo-600 text-white" : "bg-slate-800 text-slate-400"
-                                  }`}
-                                >
-                                  {subj}
-                                </button>
-                              )
-                            })}
-                          </div>
-                        ) : (
-                          <div className="flex flex-wrap gap-1">
-                            {user.subjects.map(s => (
-                              <span key={s} className="bg-slate-800 text-indigo-300 text-[10px] font-bold px-2 py-0.5 rounded-md">
-                                {s}
-                              </span>
-                            ))}
-                            {user.subjects.length === 0 && <span className="text-slate-600">—</span>}
-                          </div>
-                        )}
-                      </td>
-                      <td className="py-3.5 px-2 font-mono font-extrabold text-amber-400">{user.upiRef}</td>
-                      <td className="py-3.5 px-2 text-center">
-                        <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider ${
-                          user.status === "approved" 
-                            ? "bg-emerald-950 text-emerald-400 border border-emerald-800/50" 
-                            : user.status === "rejected"
-                            ? "bg-rose-950 text-rose-400 border border-rose-800/50"
-                            : "bg-amber-950 text-amber-400 border border-amber-800/50 animate-pulse"
-                        }`}>
-                          {user.status === "approved" ? "મંજૂર (Approved)" : user.status === "rejected" ? "અસ્વીકાર (Rejected)" : "બાકી (Pending)"}
-                        </span>
-                      </td>
-                      <td className="py-3.5 px-2 text-right">
-                        {editingPhone === user.phone ? (
-                          <div className="flex items-center justify-end gap-1.5">
+                    </div>
+
+                    <div className="pt-2 border-t border-slate-100">
+                      <span className="text-[11px] font-bold text-slate-500 block mb-2">
+                        વિષય અનલોક/લોક કરવા ક્લિક કરો ({unlocked.length}/{PURCHASABLE_SUBJECTS.length} અનલોક):
+                      </span>
+                      <div className="flex flex-wrap gap-2">
+                        {PURCHASABLE_SUBJECTS.map((subj) => {
+                          const isUnlocked = unlocked.includes(subj);
+                          const isBusy = busyId === `${u.uid}_${subj}`;
+                          return (
                             <button
+                              key={subj}
                               type="button"
-                              onClick={() => saveUserProfile(user.phone)}
-                              className="p-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded transition cursor-pointer"
-                              title="સાચવો"
+                              disabled={isBusy}
+                              onClick={() => handleToggleUserSubject(u, subj)}
+                              className={`px-3 py-1.5 rounded-xl text-xs font-extrabold border inline-flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50 ${
+                                isUnlocked
+                                  ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
+                                  : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-indigo-400'
+                              }`}
                             >
-                              <Save className="w-3.5 h-3.5" />
+                              {isBusy ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : isUnlocked ? (
+                                <Unlock className="w-3 h-3" />
+                              ) : (
+                                <Lock className="w-3 h-3" />
+                              )}
+                              {subj}
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => setEditingPhone(null)}
-                              className="p-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded transition cursor-pointer"
-                              title="રદ કરો"
-                            >
-                              <X className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        ) : (
-                          <div className="flex items-center justify-end gap-1.5">
-                            {user.status === "pending" && (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => handleApproveReject(user.phone, "approve")}
-                                  className="p-1.5 bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white rounded border border-emerald-600/30 transition cursor-pointer"
-                                  title="મંજૂર કરો"
-                                >
-                                  <Check className="w-3.5 h-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleApproveReject(user.phone, "reject")}
-                                  className="p-1.5 bg-rose-600/20 hover:bg-rose-600 text-rose-400 hover:text-white rounded border border-rose-600/30 transition cursor-pointer"
-                                  title="અસ્વીકાર કરો"
-                                >
-                                  <X className="w-3.5 h-3.5" />
-                                </button>
-                              </>
-                            )}
-                            {user.status === "approved" && (
-                              <button
-                                type="button"
-                                onClick={() => handleApproveReject(user.phone, "reject")}
-                                className="p-1.5 bg-rose-950/40 text-rose-400 hover:bg-rose-600 hover:text-white rounded border border-rose-800/40 transition cursor-pointer text-[10px] font-bold"
-                              >
-                                સસ્પેન્ડ
-                              </button>
-                            )}
-                            {user.status === "rejected" && (
-                              <button
-                                type="button"
-                                onClick={() => handleApproveReject(user.phone, "approve")}
-                                className="p-1.5 bg-emerald-950/40 text-emerald-400 hover:bg-emerald-600 hover:text-white rounded border border-emerald-800/40 transition cursor-pointer text-[10px] font-bold"
-                              >
-                                રી-મંજૂર
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => startEditUser(user)}
-                              className="p-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded transition cursor-pointer"
-                              title="પ્રોફાઇલ એડિટ કરો"
-                            >
-                              <Edit2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
-          )}
-        </div>
+          </div>
+        )}
+      </main>
 
-        {/* Excel / Syllabus Database Upload (Right 4 Columns) */}
-        <div className="lg:col-span-4 space-y-6">
-          
-          <div className="bg-slate-950 p-6 rounded-3xl border border-slate-800/80">
-            <h2 className="text-lg font-bold text-white flex items-center gap-2 border-b border-slate-800 pb-3 mb-4">
-              <FileSpreadsheet className="w-5 h-5 text-amber-500 shrink-0" />
-              વિષય અભ્યાસક્રમ ડેટાબેઝ અપડેટ (Excel/CSV)
-            </h2>
-
-            <div className="bg-slate-900 border border-slate-800 p-4 rounded-2xl text-[11px] leading-relaxed text-slate-400 space-y-2 mb-4 font-bold">
-              <div className="flex items-center gap-1 text-amber-400 text-xs">
-                <Info className="w-4 h-4 shrink-0" />
-                <span>જરૂરી CSV ફાઇલ ફોર્મેટ સૂચના:</span>
-              </div>
-              <p>ફાઇલના પ્રથમ રો માં નીચે પ્રમાણે હેડર્સ હોવા જરૂરી છે (નવી કોલમ 'Teaching_Time' ઉમેરેલી છે):</p>
-              <code className="block bg-slate-950 text-indigo-300 p-2 rounded text-center tracking-wider text-[10px] overflow-x-auto select-all">
-                Standard, Subject, Chapter, Topic, Learning_Outcome, Teaching_Aid, Homework, Teaching_Time
-              </code>
+      {/* Fullscreen Screenshot Zoom Modal */}
+      {previewImg && (
+        <div
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setPreviewImg(null)}
+        >
+          <div
+            className="max-w-3xl w-full bg-white rounded-3xl overflow-hidden shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-4 py-3 bg-indigo-950 text-white">
+              <span className="text-sm font-extrabold">{previewImg.title}</span>
               <button
                 type="button"
-                onClick={downloadDemoCSV}
-                className="mt-3 w-full py-2 bg-indigo-600/20 hover:bg-indigo-600/40 text-indigo-300 hover:text-indigo-200 border border-indigo-800 rounded-xl text-[11px] font-bold transition flex items-center justify-center gap-1.5 cursor-pointer active:scale-95"
+                onClick={() => setPreviewImg(null)}
+                className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 cursor-pointer"
               >
-                <Download className="w-4 h-4 shrink-0" />
-                ડેમો CSV ફાઇલ ટેમ્પલેટ ડાઉનલોડ કરો (.CSV)
+                <X className="w-5 h-5" />
               </button>
-              <p className="text-slate-500 mt-2">નોંધ: CSV અપલોડ કરતાની સાથે તમામ યુઝર્સને નવા વિષયોની અપડેટ્સ મળી જશે.</p>
             </div>
-
-            {/* Upload Selector */}
-            <div className="border-2 border-dashed border-slate-800 hover:border-indigo-500 rounded-2xl p-6 text-center transition bg-slate-900/40 cursor-pointer relative">
-              <input
-                type="file"
-                accept=".csv"
-                onChange={handleFileChange}
-                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+            <div className="p-3 bg-slate-900 flex items-center justify-center max-h-[80vh] overflow-auto">
+              <img
+                src={previewImg.url}
+                alt={previewImg.title}
+                className="max-h-[75vh] w-auto object-contain rounded-lg"
               />
-              <Upload className="w-8 h-8 text-slate-500 mx-auto mb-2" />
-              <p className="text-xs font-bold text-slate-300">CSV ફાઇલ પસંદ કરવા અહીં ક્લિક કરો અથવા ડ્રેગ કરો</p>
-              <p className="text-[10px] text-slate-500 mt-1">ફક્ત .CSV ફોર્મેટ સ્વીકાર્ય છે</p>
             </div>
-
-            {/* Parsing error */}
-            {parsingError && (
-              <div className="bg-rose-950/50 border border-rose-900 p-3 rounded-xl text-xs text-rose-400 mt-4 font-bold flex gap-1.5">
-                <AlertCircle className="w-4.5 h-4.5 shrink-0" />
-                <span>{parsingError}</span>
-              </div>
-            )}
-
-            {/* Parsed summary & Upload button */}
-            {parsedRows.length > 0 && (
-              <div className="mt-5 space-y-4">
-                <div className="bg-indigo-950/50 border border-indigo-900 p-3 rounded-xl flex items-center justify-between text-xs font-bold">
-                  <span className="text-slate-300">યાદીમાં મળેલ એન્ટ્રીઝ:</span>
-                  <span className="bg-indigo-600 text-white px-2.5 py-0.5 rounded-lg font-mono text-sm">{parsedRows.length} રોઝ</span>
-                </div>
-
-                {/* Previews */}
-                <div className="bg-slate-900 rounded-xl p-3 border border-slate-800 text-[10px] space-y-1.5 max-h-40 overflow-y-auto font-mono">
-                  <p className="font-bold text-slate-500 border-b border-slate-800 pb-1">પ્રથમ પાંચ રો નું પ્રિવ્યુ:</p>
-                  {parsedRows.slice(0, 5).map((row, rIdx) => (
-                    <div key={rIdx} className="text-slate-400 truncate">
-                      <b>{row.Standard} | {row.Subject}</b> - {row.Chapter} : {row.Topic} {row.Teaching_Time ? `(${row.Teaching_Time})` : ""}
-                    </div>
-                  ))}
-                  {parsedRows.length > 5 && <div className="text-slate-600 text-right italic font-semibold">...અને બીજી {parsedRows.length - 5} એન્ટ્રીઓ</div>}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handleSyllabusUpload}
-                  disabled={uploadProgress}
-                  className="w-full py-3 bg-amber-500 hover:bg-amber-400 disabled:bg-slate-800 text-slate-950 font-extrabold rounded-xl text-xs transition shadow-md flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  <Database className="w-4 h-4" />
-                  {uploadProgress ? "પુશ અપડેટ્સ ચાલુ છે..." : "સિલેબસ ડેટાબેઝ પુશ અપડેટ્સ કરો 🚀"}
-                </button>
-              </div>
-            )}
           </div>
-
-          <div className="bg-slate-950 p-6 rounded-3xl border border-slate-800/80 text-xs font-medium text-slate-500 space-y-2">
-            <h3 className="font-bold text-slate-300 border-b border-slate-850 pb-1">મહત્વની સૂચનાઓ</h3>
-            <ul className="list-disc list-inside space-y-1">
-              <li>નવા યુઝર રજીસ્ટ્રેશન માટે યુપીઆઈ ચૂકવણીનો ટ્રાન્ઝેકશન નંબર ચકાસીને જ મંજૂરી આપો.</li>
-              <li>અપ્રૂવલ થતા જ યુઝર એ જ નંબર અને OTP થી લોગિન કરી શકશે.</li>
-              <li>મંજૂર શિક્ષકના ડેટામાં ફેરફાર માટે 'Edit' પેન્સિલ આઇકોન વાપરો.</li>
-            </ul>
-          </div>
-
         </div>
-
-      </div>
-
+      )}
     </div>
   );
 };

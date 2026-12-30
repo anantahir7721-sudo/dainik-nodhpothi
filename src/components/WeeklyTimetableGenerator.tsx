@@ -24,6 +24,7 @@ interface WeeklyTimetableGeneratorProps {
   subjectDatabase: DatabaseRow[];
   onGenerationComplete: (generatedPlans: SavedLessonPlan[]) => void;
   onClose: () => void;
+  demoMaxDays?: number;
 }
 
 // Gujarati Days list matching timetable columns
@@ -34,6 +35,7 @@ export const WeeklyTimetableGenerator: React.FC<WeeklyTimetableGeneratorProps> =
   subjectDatabase,
   onGenerationComplete,
   onClose,
+  demoMaxDays,
 }) => {
   // Master Timetable State: Initialize Mon-Sat with 8 periods each and persist
   const [timetable, setTimetable] = useState<WeeklyTimetable>(() => {
@@ -98,7 +100,8 @@ export const WeeklyTimetableGenerator: React.FC<WeeklyTimetableGeneratorProps> =
     // Safety cap at 366 days (1 year)
     let current = new Date(start);
     let limit = 0;
-    while (current <= end && limit < 366) {
+    const maxCap = demoMaxDays && demoMaxDays > 0 ? demoMaxDays : 366;
+    while (current <= end && limit < maxCap) {
       const y = current.getFullYear();
       const m = String(current.getMonth() + 1).padStart(2, '0');
       const d = String(current.getDate()).padStart(2, '0');
@@ -116,7 +119,7 @@ export const WeeklyTimetableGenerator: React.FC<WeeklyTimetableGeneratorProps> =
       limit++;
     }
     return dates;
-  }, [startDate, endDate]);
+  }, [startDate, endDate, demoMaxDays]);
 
   // Update cell values in the Master Timetable
   const updateCell = (day: string, periodIdx: number, field: keyof WeeklyPeriod, value: string) => {

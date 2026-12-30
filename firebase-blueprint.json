@@ -1,0 +1,220 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated teacher profile storing one-time demo state and admin-unlocked subjects.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching document ID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "description": "Verified Google account email.",
+          "maxLength": 160
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Teacher display name.",
+          "maxLength": 120
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Optional profile avatar URL.",
+          "maxLength": 500
+        },
+        "schoolName": {
+          "type": "string",
+          "description": "Optional school name.",
+          "maxLength": 160
+        },
+        "role": {
+          "type": "string",
+          "description": "Account role; always 'user' on self-registration.",
+          "enum": ["user", "admin"]
+        },
+        "demoUsed": {
+          "type": "boolean",
+          "description": "True once the user activates their one-time 1-subject 1-week demo."
+        },
+        "demoSubject": {
+          "type": "string",
+          "description": "Single subject selected for the one-time demo.",
+          "maxLength": 80
+        },
+        "demoStartDate": {
+          "type": "string",
+          "description": "Demo start date YYYY-MM-DD.",
+          "maxLength": 10,
+          "pattern": "^$|^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "demoEndDate": {
+          "type": "string",
+          "description": "Demo end date YYYY-MM-DD (7 days window).",
+          "maxLength": 10,
+          "pattern": "^$|^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "demoActivatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the one-time demo was activated (nullable until used)."
+        },
+        "unlockedSubjects": {
+          "type": "array",
+          "description": "List of paid/admin-unlocked subject names (max 15)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "role",
+        "demoUsed",
+        "demoSubject",
+        "demoStartDate",
+        "demoEndDate",
+        "unlockedSubjects",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PaymentRequest": {
+      "title": "PaymentRequest",
+      "description": "UPI payment proof submission (Rs 99 per subject) awaiting admin verification.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner UID matching request.auth.uid.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userEmail": {
+          "type": "string",
+          "description": "Submitter email.",
+          "maxLength": 160
+        },
+        "userName": {
+          "type": "string",
+          "description": "Submitter name.",
+          "maxLength": 120
+        },
+        "schoolName": {
+          "type": "string",
+          "description": "Optional school name.",
+          "maxLength": 160
+        },
+        "subjects": {
+          "type": "array",
+          "description": "Subjects requested to unlock (1 to 10 items)."
+        },
+        "amount": {
+          "type": "number",
+          "description": "Exact payable amount in INR (subjects.size() * 99)."
+        },
+        "upiId": {
+          "type": "string",
+          "description": "Payee UPI ID.",
+          "maxLength": 100
+        },
+        "upiRef": {
+          "type": "string",
+          "description": "Optional UPI transaction/UTR reference.",
+          "maxLength": 60
+        },
+        "screenshotDataUrl": {
+          "type": "string",
+          "description": "Compressed JPEG/WebP data URL of payment screenshot (under 750KB).",
+          "maxLength": 750000
+        },
+        "status": {
+          "type": "string",
+          "description": "Verification status managed by admin.",
+          "enum": ["pending", "approved", "rejected"]
+        },
+        "adminNote": {
+          "type": "string",
+          "description": "Optional note from admin after review.",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of submission."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        },
+        "reviewedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin reviewed."
+        },
+        "reviewedBy": {
+          "type": "string",
+          "description": "Admin email or UID who reviewed.",
+          "maxLength": 160
+        }
+      },
+      "required": [
+        "userId",
+        "userEmail",
+        "userName",
+        "subjects",
+        "amount",
+        "upiId",
+        "screenshotDataUrl",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Allowlisted admin UID record for RBAC verification.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "description": "Verified Google email of admin.",
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin access was granted."
+        }
+      },
+      "required": ["email", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile with demo status and admin-unlocked subjects."
+    },
+    "/paymentRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/PaymentRequest" },
+      "description": "Payment screenshots and verification requests submitted by teachers for Rs 99/subject unlock."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted admin allowlist checked by Firestore rules."
+    }
+  }
+}

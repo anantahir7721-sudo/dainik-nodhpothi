@@ -17,6 +17,8 @@ interface StepOneProfileProps {
   toggleTeacherSubject: (subject: string) => void;
   setActiveStep: (step: number) => void;
   isLocked?: boolean;
+  lockedSubjects?: string[];
+  onLockedSubjectClick?: (subject: string) => void;
 }
 
 export const StepOneProfile: React.FC<StepOneProfileProps> = ({
@@ -27,6 +29,8 @@ export const StepOneProfile: React.FC<StepOneProfileProps> = ({
   toggleTeacherSubject,
   setActiveStep,
   isLocked = false,
+  lockedSubjects = [],
+  onLockedSubjectClick,
 }) => {
   return (
     <motion.div 
@@ -38,9 +42,11 @@ export const StepOneProfile: React.FC<StepOneProfileProps> = ({
       <div className="border-b border-indigo-50 pb-4 mb-6">
         <h2 className="text-xl font-extrabold text-indigo-950 flex items-center gap-2 font-display">
           <span className="w-1.5 h-6 bg-indigo-600 rounded-full inline-block"></span>
-          ૧. શિક્ષક અને શાળાના પ્રોફાઇલ વિગતો
+          ૧. તમારી અને શાળાની માહિતી
         </h2>
-        <p className="text-xs text-slate-500 mt-1">પ્રથમ હોમ પેજમાં શિક્ષક તરીકેની પ્રાથમિક વિગતો અને તમારા ધોરણ/વિષયો પસંદ કરો.</p>
+        <p className="text-xs sm:text-sm text-slate-600 mt-1.5 leading-relaxed">
+          ફક્ત એક વાર શાળાનું નામ, તમારું નામ અને તમે ભણાવતા વિષયો પસંદ કરો — આ બધું આપમેળે સેવ રહેશે.
+        </p>
       </div>
 
       {/* Lock Status Banner */}
@@ -100,20 +106,39 @@ export const StepOneProfile: React.FC<StepOneProfileProps> = ({
         <div className="flex flex-wrap gap-2.5">
           {subjectsList.filter(subj => subj !== "અન્ય").map((subj) => {
             const isSelected = selectedTeacherSubjects.includes(subj);
+            const isSubjLocked = lockedSubjects.includes(subj);
             return (
               <button
                 key={subj}
                 type="button"
-                disabled={isLocked}
-                onClick={() => toggleTeacherSubject(subj)}
+                disabled={isLocked && !isSubjLocked}
+                onClick={() => {
+                  if (isSubjLocked) {
+                    if (onLockedSubjectClick) onLockedSubjectClick(subj);
+                    return;
+                  }
+                  toggleTeacherSubject(subj);
+                }}
                 className={`px-4 py-2.5 rounded-xl text-xs md:text-sm font-bold transition-all flex items-center gap-2 select-none cursor-pointer ${
-                  isSelected
+                  isSubjLocked
+                    ? "bg-amber-50 text-amber-900 border border-dashed border-amber-300 hover:bg-amber-100"
+                    : isSelected
                     ? "bg-indigo-600 text-white shadow-md ring-2 ring-indigo-200"
                     : "bg-white text-slate-600 hover:bg-slate-100 border border-slate-200"
-                } ${isLocked ? "opacity-90 cursor-not-allowed" : ""}`}
+                } ${isLocked && !isSubjLocked ? "opacity-90 cursor-not-allowed" : ""}`}
+                title={isSubjLocked ? "આ વિષય અનલોક કરવા ₹99 પેમેન્ટ કરો" : undefined}
               >
-                <span className={`w-2 h-2 rounded-full ${isSelected ? "bg-white" : "bg-slate-300"}`} />
-                {subj}
+                {isSubjLocked ? (
+                  <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                ) : (
+                  <span className={`w-2 h-2 rounded-full ${isSelected ? "bg-white" : "bg-slate-300"}`} />
+                )}
+                <span>{subj}</span>
+                {isSubjLocked && (
+                  <span className="text-[10px] font-black text-amber-700 bg-amber-200/70 px-1.5 py-0.5 rounded-md">
+                    ₹99
+                  </span>
+                )}
               </button>
             );
           })}

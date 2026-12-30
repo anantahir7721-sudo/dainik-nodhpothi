@@ -1,556 +1,281 @@
-import React, { useState } from "react";
-import { 
-  Phone, 
-  Key, 
-  User, 
-  School, 
-  Sparkles, 
-  CheckCircle2, 
-  AlertCircle, 
-  Lock, 
-  QrCode, 
-  ShieldCheck, 
-  HelpCircle,
-  Smartphone,
-  ChevronRight,
-  Info
-} from "lucide-react";
-import { motion } from "motion/react";
+import React, { useState } from 'react';
+import {
+  ClipboardList,
+  ShieldCheck,
+  Sparkles,
+  CheckCircle2,
+  QrCode,
+  CalendarDays,
+  AlertCircle,
+  Loader2,
+  UserCheck,
+  LogOut,
+} from 'lucide-react';
+import { motion } from 'motion/react';
+import { signInWithPopup, signOut } from 'firebase/auth';
+import { auth, googleProvider } from '../firebase';
+import { SUBJECT_PRICE_INR, DEMO_DAYS } from '../utils/accessControl';
 
 interface AuthPortalProps {
-  onLoginSuccess: (user: { phone: string; name: string; schoolName: string; subjects: string[] }, sessionId: string) => void;
-  onAdminLoginSuccess: (token: string) => void;
-  subjectsList: string[];
+  adminAccessDeniedMessage?: string | null;
+  currentEmail?: string | null;
+  onModeSelected?: (mode: 'teacher' | 'admin') => void;
+  onClearNotice?: () => void;
 }
 
 export const AuthPortal: React.FC<AuthPortalProps> = ({
-  onLoginSuccess,
-  onAdminLoginSuccess,
-  subjectsList,
+  adminAccessDeniedMessage,
+  currentEmail,
+  onModeSelected,
+  onClearNotice,
 }) => {
-  const [activeTab, setActiveTab] = useState<"user" | "admin" | "signup">("user");
-  const [errorMsg, setErrorMsg] = useState("");
-  const [successMsg, setSuccessMsg] = useState("");
+  const [activeTab, setActiveTab] = useState<'teacher' | 'admin'>('teacher');
   const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // User Login States
-  const [phone, setPhone] = useState("");
-  const [otp, setOtp] = useState("");
-  const [step, setStep] = useState<"phone" | "otp">("phone");
-  const [serverOtp, setServerOtp] = useState(""); // For simulation display
-
-  // Admin Login States
-  const [adminPassword, setAdminPassword] = useState("");
-
-  // Signup States
-  const [signupPhone, setSignupPhone] = useState("");
-  const [signupName, setSignupName] = useState("");
-  const [signupSchool, setSignupSchool] = useState("");
-  const [signupSubjects, setSignupSubjects] = useState<string[]>([]);
-  const [upiRef, setUpiRef] = useState("");
-
-  // Subject toggle during signup
-  const toggleSignupSubject = (subject: string) => {
-    setSignupSubjects(prev => 
-      prev.includes(subject) 
-        ? prev.filter(s => s !== subject) 
-        : [...prev, subject]
-    );
-  };
-
-  // User: Send OTP
-  const handleSendOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!phone || phone.length < 10) {
-      setErrorMsg("કૃપા કરીને સાચો ૧૦ અંકનો મોબાઇલ નંબર દાખલ કરો.");
-      return;
-    }
-    setErrorMsg("");
+  const handleGoogleSignIn = async (mode: 'teacher' | 'admin') => {
+    setErrorMsg(null);
+    if (onClearNotice) onClearNotice();
+    if (onModeSelected) onModeSelected(mode);
     setLoading(true);
-
     try {
-      const res = await fetch("/api/auth/send-otp", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone }),
-      });
-      const data = await res.json();
-      setLoading(false);
-
-      if (res.ok) {
-        setServerOtp(data.otp); // Show on screen for simulated OTP entry
-        setStep("otp");
-        setSuccessMsg(data.message || "OTP મોકલી દેવામાં આવ્યો છે.");
+      await signInWithPopup(auth, googleProvider);
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/popup-closed-by-user') {
+        setErrorMsg('Google લોગિન વિન્ડો બંધ થઈ ગઈ. કૃપા કરીને ફરી પ્રયત્ન કરો.');
+      } else if (code === 'auth/popup-blocked') {
+        setErrorMsg('બ્રાઉઝરે લોગિન પોપઅપ બ્લોક કર્યું છે. કૃપા કરીને પોપઅપ મંજૂર કરો.');
       } else {
-        setErrorMsg(data.error || "કંઈક ખોટું થયું છે.");
+        setErrorMsg('Google લોગિન કરવામાં સમસ્યા આવી. કૃપા કરીને થોડી વાર પછી ફરી પ્રયત્ન કરો.');
       }
-    } catch (e) {
+      console.error('Google Sign-In failed:', err);
+    } finally {
       setLoading(false);
-      setErrorMsg("સર્વર સાથે જોડાણ થઈ શક્યું નથી.");
     }
   };
 
-  // User: Verify OTP & Login
-  const handleVerifyOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!otp) {
-      setErrorMsg("કૃપા કરીને OTP દાખલ કરો.");
-      return;
-    }
-    
-    // Simulate/Validate OTP matches
-    if (otp !== serverOtp && otp !== "123456") {
-      setErrorMsg("ખોટો OTP. કૃપા કરીને ટેસ્ટિંગ વિન્ડોમાં દર્શાવેલ સાચો OTP લખો.");
-      return;
-    }
-
-    setErrorMsg("");
+  const handleSignOutCurrent = async () => {
     setLoading(true);
-
     try {
-      const deviceId = "dev_" + Math.random().toString(36).substring(2, 10);
-      const res = await fetch("/api/auth/verify-otp", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone, otp, deviceId }),
-      });
-      const data = await res.json();
+      await signOut(auth);
+      if (onClearNotice) onClearNotice();
+    } catch (err) {
+      console.error(err);
+    } finally {
       setLoading(false);
-
-      if (res.ok) {
-        // Save to localStorage for persistence
-        localStorage.setItem("lp_phone", data.user.phone);
-        localStorage.setItem("lp_sessionId", data.sessionId);
-        localStorage.setItem("lp_user_name", data.user.name);
-        localStorage.setItem("lp_school_name", data.user.schoolName);
-        localStorage.setItem("lp_subjects", JSON.stringify(data.user.subjects));
-
-        onLoginSuccess(data.user, data.sessionId);
-      } else {
-        setErrorMsg(data.error || "સત્ર શરૂ કરી શકાયું નથી.");
-      }
-    } catch (e) {
-      setLoading(false);
-      setErrorMsg("સર્વર જોડાણ નિષ્ફળ.");
-    }
-  };
-
-  // Admin Login
-  const handleAdminLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!adminPassword) {
-      setErrorMsg("કૃપા કરીને પાસવર્ડ લખો.");
-      return;
-    }
-    setErrorMsg("");
-    setLoading(true);
-
-    try {
-      const res = await fetch("/api/admin/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ password: adminPassword }),
-      });
-      const data = await res.json();
-      setLoading(false);
-
-      if (res.ok) {
-        localStorage.setItem("lp_admin_token", data.token);
-        onAdminLoginSuccess(data.token);
-      } else {
-        setErrorMsg(data.error || "ખોટો પાસવર્ડ.");
-      }
-    } catch (e) {
-      setLoading(false);
-      setErrorMsg("કનેક્શન નિષ્ફળ.");
-    }
-  };
-
-  // Signup
-  const handleSignup = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!signupPhone || !signupName || !signupSchool || !upiRef) {
-      setErrorMsg("તમામ વિગતો ભરવી અને યુપીઆઈ રેફરન્સ નંબર આપવો ફરજિયાત છે.");
-      return;
-    }
-
-    if (signupSubjects.length === 0) {
-      setErrorMsg("આયોજન કરવા માટે ઓછામાં ઓછો ૧ વિષય પસંદ કરવો ફરજિયાત છે.");
-      return;
-    }
-
-    setErrorMsg("");
-    setLoading(true);
-
-    try {
-      const res = await fetch("/api/auth/signup", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          phone: signupPhone,
-          name: signupName,
-          schoolName: signupSchool,
-          subjects: signupSubjects,
-          upiRef: upiRef
-        }),
-      });
-      const data = await res.json();
-      setLoading(false);
-
-      if (res.ok) {
-        setSuccessMsg(data.message);
-        setSignupPhone("");
-        setSignupName("");
-        setSignupSchool("");
-        setSignupSubjects([]);
-        setUpiRef("");
-        // Jump to login tab after brief delay
-        setTimeout(() => {
-          setActiveTab("user");
-          setStep("phone");
-          setPhone(signupPhone);
-          setSuccessMsg("તમારું આઇડી બની ગયું છે. હવે એડમિન દ્વારા મંજૂર થતા જ લોગિન કરી શકાશે.");
-        }, 4000);
-      } else {
-        setErrorMsg(data.error || "રજીસ્ટ્રેશન નિષ્ફળ.");
-      }
-    } catch (e) {
-      setLoading(false);
-      setErrorMsg("સર્વર સાથે જોડાણ નિષ્ફળ.");
     }
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col justify-between py-10 px-4 md:px-6 relative overflow-hidden select-none">
-      
-      {/* Visual background details */}
-      <div className="absolute top-0 left-0 w-96 h-96 bg-indigo-200/40 rounded-full blur-3xl -translate-x-1/2 -translate-y-1/2 -z-10" />
-      <div className="absolute bottom-0 right-0 w-96 h-96 bg-amber-100/40 rounded-full blur-3xl translate-x-1/2 translate-y-1/2 -z-10" />
-
-      {/* Main Container */}
-      <div className="max-w-md w-full mx-auto my-auto bg-white rounded-3xl shadow-xl border border-slate-200/80 overflow-hidden flex flex-col">
-        
-        {/* Header Branding */}
-        <div className="bg-indigo-950 p-6 text-white text-center border-b border-indigo-900 relative">
-          <div className="absolute top-3 right-3 text-[10px] font-bold uppercase text-amber-400 bg-amber-400/10 px-2 py-0.5 rounded border border-amber-400/20">
-            વર્ઝન ૨.૦ PRO
-          </div>
-          <div className="w-12 h-12 bg-amber-500 rounded-2xl flex items-center justify-center mx-auto mb-3 shadow-md">
-            <ShieldCheck className="w-6 h-6 text-indigo-950" />
-          </div>
-          <h1 className="text-xl md:text-2xl font-extrabold font-display">દૈનિક આયોજન પત્રક</h1>
-          <p className="text-xs text-indigo-200 mt-1">શિક્ષકો માટે સ્માર્ટ એન્ડ કમર્શિયલ ડિજિટલ રજીસ્ટર</p>
-        </div>
-
-        {/* Tab selection */}
-        <div className="flex border-b border-slate-100 bg-slate-50 p-1.5 gap-1.5">
-          <button
-            type="button"
-            onClick={() => { setActiveTab("user"); setErrorMsg(""); setSuccessMsg(""); }}
-            className={`flex-1 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-              activeTab === "user" 
-                ? "bg-white text-indigo-950 shadow-sm border border-slate-150" 
-                : "text-slate-500 hover:text-slate-800"
-            }`}
-          >
-            શિક્ષક લોગિન
-          </button>
-          <button
-            type="button"
-            onClick={() => { setActiveTab("signup"); setErrorMsg(""); setSuccessMsg(""); }}
-            className={`flex-1 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-              activeTab === "signup" 
-                ? "bg-white text-indigo-950 shadow-sm border border-slate-150" 
-                : "text-slate-500 hover:text-slate-800"
-            }`}
-          >
-            નવું રજીસ્ટ્રેશન
-          </button>
-          <button
-            type="button"
-            onClick={() => { setActiveTab("admin"); setErrorMsg(""); setSuccessMsg(""); }}
-            className={`flex-1 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-              activeTab === "admin" 
-                ? "bg-white text-indigo-950 shadow-sm border border-slate-150" 
-                : "text-slate-500 hover:text-slate-800"
-            }`}
-          >
-            એડમિન પોર્ટલ
-          </button>
-        </div>
-
-        {/* Messages */}
-        <div className="px-6 pt-4">
-          {errorMsg && (
-            <div className="bg-rose-50 text-rose-700 p-3 rounded-xl border border-rose-150 text-xs font-bold flex items-start gap-2 animate-shake">
-              <AlertCircle className="w-4.5 h-4.5 shrink-0 mt-0.5" />
-              <span>{errorMsg}</span>
+    <div className="min-h-screen bg-gradient-to-br from-indigo-950 via-indigo-900 to-slate-900 flex items-center justify-center p-4 font-sans">
+      <motion.div
+        initial={{ opacity: 0, y: 16 }}
+        animate={{ opacity: 1, y: 0 }}
+        className="w-full max-w-4xl grid grid-cols-1 lg:grid-cols-12 rounded-3xl overflow-hidden shadow-2xl border border-white/15 bg-white"
+      >
+        {/* Left Feature Highlights */}
+        <div className="lg:col-span-5 bg-gradient-to-br from-blue-700 via-indigo-800 to-indigo-950 text-white p-6 sm:p-8 flex flex-col justify-between">
+          <div className="space-y-6">
+            <div className="flex items-center gap-3">
+              <div className="w-12 h-12 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
+                <ClipboardList className="w-6 h-6 text-amber-300" />
+              </div>
+              <div>
+                <h1 className="text-2xl font-extrabold font-display tracking-tight">
+                  દૈનિક આયોજન પોથી
+                </h1>
+                <p className="text-xs text-indigo-200 font-medium">
+                  ગુજરાતના શિક્ષકો માટે સરળ ૮-તાસ પ્લાનર
+                </p>
+              </div>
             </div>
-          )}
-          {successMsg && (
-            <div className="bg-emerald-50 text-emerald-800 p-3 rounded-xl border border-emerald-150 text-xs font-bold flex items-start gap-2">
-              <CheckCircle2 className="w-4.5 h-4.5 shrink-0 mt-0.5" />
-              <span>{successMsg}</span>
+
+            <div className="space-y-3.5 text-xs sm:text-sm">
+              <div className="flex items-start gap-3 bg-white/10 border border-white/10 p-3 rounded-2xl">
+                <Sparkles className="w-5 h-5 text-amber-300 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-bold text-white">૧-વખતનો ફ્રી ડેમો</div>
+                  <div className="text-indigo-100/90 text-xs mt-0.5">
+                    કોઈ પણ ૧ વિષય માટે {DEMO_DAYS} દિવસ (૧ અઠવાડિયું) સંપૂર્ણ ફ્રી વાપરો.
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-3 bg-white/10 border border-white/10 p-3 rounded-2xl">
+                <QrCode className="w-5 h-5 text-emerald-300 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-bold text-white">ફક્ત ₹{SUBJECT_PRICE_INR} / વિષય</div>
+                  <div className="text-indigo-100/90 text-xs mt-0.5">
+                    UPI QR સ્કેન કરી પેમેન્ટ સ્ક્રીનશોટ મોકલો, એડમિન તુરંત વિષય અનલોક કરશે.
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-3 bg-white/10 border border-white/10 p-3 rounded-2xl">
+                <CalendarDays className="w-5 h-5 text-sky-300 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-bold text-white">ઓટો PDF, તાલીમ શિફ્ટ & માસવાર</div>
+                  <div className="text-indigo-100/90 text-xs mt-0.5">
+                    A4 પ્રિન્ટ, ટાઈમ-ટેબલ, રજા/તાલીમ ઓટો શિફ્ટ અને સ્માર્ટ કોર્સ પૂર્ણતા.
+                  </div>
+                </div>
+              </div>
             </div>
-          )}
+          </div>
+
+          <div className="mt-8 pt-4 border-t border-white/15 text-[11px] text-indigo-200 flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-300 shrink-0" />
+            <span>સુરક્ષિત Google એકાઉન્ટ દ્વારા ઝડપી અને સરળ પ્રવેશ</span>
+          </div>
         </div>
 
-        {/* Tab Contents */}
-        <div className="p-6 flex-1 flex flex-col justify-between">
-          
-          {activeTab === "user" && (
-            <div>
-              {step === "phone" ? (
-                <form onSubmit={handleSendOtp} className="space-y-4">
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">મોબાઇલ નંબર</label>
-                    <div className="relative">
-                      <span className="absolute left-3.5 top-3 text-slate-400 text-sm font-bold">+91</span>
-                      <input
-                        type="tel"
-                        maxLength={10}
-                        required
-                        value={phone}
-                        onChange={(e) => setPhone(e.target.value.replace(/\D/g, ""))}
-                        placeholder="તમારો ૧૦ અંકનો નંબર..."
-                        className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-14 pr-4 py-2.5 text-sm font-bold text-slate-800 focus:bg-white focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition"
-                      />
-                    </div>
-                  </div>
+        {/* Right Login Form */}
+        <div className="lg:col-span-7 p-6 sm:p-8 flex flex-col justify-center bg-white text-slate-800">
+          {/* Switch Tabs */}
+          <div className="grid grid-cols-2 gap-2 p-1.5 bg-slate-100 rounded-2xl mb-6">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('teacher');
+                setErrorMsg(null);
+              }}
+              className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-extrabold transition cursor-pointer ${
+                activeTab === 'teacher'
+                  ? 'bg-white text-indigo-900 shadow-sm'
+                  : 'text-slate-500 hover:text-slate-700'
+              }`}
+            >
+              <UserCheck className="w-4 h-4 shrink-0" />
+              શિક્ષક લોગિન
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('admin');
+                setErrorMsg(null);
+              }}
+              className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-extrabold transition cursor-pointer ${
+                activeTab === 'admin'
+                  ? 'bg-indigo-900 text-white shadow-sm'
+                  : 'text-slate-500 hover:text-slate-700'
+              }`}
+            >
+              <ShieldCheck className="w-4 h-4 shrink-0" />
+              એડમિન લોગિન
+            </button>
+          </div>
 
-                  <div className="bg-indigo-50/50 p-3 rounded-xl border border-indigo-100 flex items-start gap-2 text-[11px] text-indigo-950 font-medium leading-relaxed">
-                    <Smartphone className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
-                    <span><b>ડિવાઇસ લોકિંગ એલર્ટ:</b> તમારું આઇડી એકસાથે ફક્ત એક જ ડિવાઇસ અથવા ટેબમાં લોગીન રહી શકે છે. બીજા ડિવાઇસમાં લોગીન થતાં આ ડિવાઇસ આપોઆપ લોગઆઉટ થશે.</span>
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={loading}
-                    className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 text-white font-extrabold rounded-xl transition shadow-md flex items-center justify-center gap-1.5 text-xs sm:text-sm cursor-pointer"
-                  >
-                    {loading ? "વેરીફાય થઈ રહ્યું છે..." : "OTP મેળવો (લિંક મોકલો)"}
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
-                </form>
-              ) : (
-                <form onSubmit={handleVerifyOtp} className="space-y-4">
-                  <div className="bg-amber-50 border border-amber-100 p-3 rounded-xl text-amber-900 text-xs font-bold text-center">
-                    📲 ટેસ્ટિંગ માટે જનરેટ થયેલ વેરિફિકેશન OTP: <span className="text-indigo-950 font-extrabold text-sm underline bg-white px-2 py-0.5 rounded border border-amber-200">{serverOtp}</span>
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">વન ટાઇમ પાસવર્ડ (OTP)</label>
-                    <div className="relative">
-                      <Key className="absolute left-3.5 top-3.5 text-slate-400 w-4 h-4" />
-                      <input
-                        type="text"
-                        maxLength={6}
-                        required
-                        value={otp}
-                        onChange={(e) => setOtp(e.target.value.replace(/\D/g, ""))}
-                        placeholder="૬ અંકનો OTP દાખલ કરો..."
-                        className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-10 pr-4 py-2.5 text-sm font-bold text-slate-800 tracking-widest text-center focus:bg-white focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="flex justify-between items-center text-xs">
-                    <button
-                      type="button"
-                      onClick={() => setStep("phone")}
-                      className="text-indigo-600 hover:underline font-bold"
-                    >
-                      નંબર બદલો
-                    </button>
-                    <span className="text-slate-400 font-semibold">સુરક્ષિત ગેટવે સક્રિય</span>
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={loading}
-                    className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 text-white font-extrabold rounded-xl transition shadow-md flex items-center justify-center gap-1.5 text-xs sm:text-sm cursor-pointer"
-                  >
-                    {loading ? "સિક્યોરિંગ સત્ર..." : "વેરીફાય અને પ્રવેશ કરો 🔒"}
-                  </button>
-                </form>
+          {adminAccessDeniedMessage && (
+            <div className="mb-4 p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex flex-col gap-2">
+              <div className="flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <span className="font-bold leading-relaxed">{adminAccessDeniedMessage}</span>
+              </div>
+              {currentEmail && (
+                <button
+                  type="button"
+                  onClick={handleSignOutCurrent}
+                  className="self-start inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-800 hover:underline cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  {currentEmail} માંથી લોગઆઉટ કરો
+                </button>
               )}
             </div>
           )}
 
-          {activeTab === "admin" && (
-            <form onSubmit={handleAdminLogin} className="space-y-4">
-              <div className="bg-slate-50 border border-slate-150 p-3 rounded-xl flex items-center gap-2 text-[11px] text-slate-600 font-bold leading-relaxed">
-                <Lock className="w-4 h-4 text-indigo-700 shrink-0" />
-                <span>માસ્ટર સેટિંગ્સ, મંજૂરીઓ અને એક્સેલ સિલેબસ અપડેટ્સ માટે એડમિન પાસવર્ડ વડે લોગિન કરો.</span>
-              </div>
+          {errorMsg && (
+            <div className="mb-4 p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <span>{errorMsg}</span>
+            </div>
+          )}
 
+          {activeTab === 'teacher' ? (
+            <div className="space-y-5">
               <div>
-                <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5 font-display">એડમિન કી પાસવર્ડ</label>
-                <div className="relative">
-                  <Key className="absolute left-3.5 top-3.5 text-slate-400 w-4 h-4" />
-                  <input
-                    type="password"
-                    required
-                    value={adminPassword}
-                    onChange={(e) => setAdminPassword(e.target.value)}
-                    placeholder="એડમિનિસ્ટ્રેટર પાસવર્ડ..."
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-10 pr-4 py-2.5 text-sm font-bold text-slate-800 focus:bg-white focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition"
-                  />
-                </div>
-                <p className="text-[10px] text-indigo-650 font-bold mt-1.5">ટેસ્ટ પાસવર્ડ: <code className="bg-indigo-50 px-1 py-0.5 rounded">admin123</code></p>
+                <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 font-display">
+                  સ્વાગત છે!
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-600 mt-1 leading-relaxed">
+                  તમારા Google એકાઉન્ટથી ૧-ક્લિકમાં લોગિન કરો અને આજનું દૈનિક આયોજન શરૂ કરો.
+                </p>
               </div>
 
               <button
-                type="submit"
+                type="button"
                 disabled={loading}
-                className="w-full py-3 bg-slate-900 hover:bg-slate-950 text-white font-extrabold rounded-xl transition shadow-md flex items-center justify-center gap-1.5 text-xs sm:text-sm cursor-pointer"
+                onClick={() => handleGoogleSignIn('teacher')}
+                className="w-full py-3.5 px-5 rounded-2xl bg-white hover:bg-slate-50 border-2 border-slate-200 hover:border-indigo-400 shadow-sm flex items-center justify-center gap-3 text-sm sm:text-base font-extrabold text-slate-800 transition active:scale-[0.99] cursor-pointer disabled:opacity-60"
               >
-                એડમિન પેનલ લોગિન 🔑
+                {loading ? (
+                  <Loader2 className="w-5 h-5 animate-spin text-indigo-600" />
+                ) : (
+                  <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      fill="#4285F4"
+                      d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                    />
+                    <path
+                      fill="#34A853"
+                      d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                    />
+                    <path
+                      fill="#FBBC05"
+                      d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
+                    />
+                    <path
+                      fill="#EA4335"
+                      d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
+                    />
+                  </svg>
+                )}
+                <span>{loading ? 'લોગિન થઈ રહ્યું છે...' : 'Google સાથે લોગિન કરો'}</span>
               </button>
-            </form>
-          )}
 
-          {activeTab === "signup" && (
-            <form onSubmit={handleSignup} className="space-y-4 overflow-y-auto max-h-[50vh] pr-1">
-              <div>
-                <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">શિક્ષકનું નામ</label>
-                <div className="relative">
-                  <User className="absolute left-3.5 top-2.5 text-slate-400 w-4 h-4" />
-                  <input
-                    type="text"
-                    required
-                    value={signupName}
-                    onChange={(e) => setSignupName(e.target.value)}
-                    placeholder="આખું નામ લખો..."
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-10 pr-4 py-2 text-xs font-bold text-slate-800 focus:bg-white focus:border-indigo-500 transition"
-                  />
-                </div>
+              <div className="bg-indigo-50/80 border border-indigo-100 rounded-2xl p-4 space-y-2 text-xs text-indigo-950">
+                <p className="font-extrabold">કેવી રીતે કામ કરે છે?</p>
+                <ol className="list-decimal list-inside space-y-1 text-indigo-900/90 font-medium">
+                  <li>Google એકાઉન્ટથી લોગિન કરો</li>
+                  <li>૧ વિષય પસંદ કરી {DEMO_DAYS} દિવસનો ફ્રી ડેમો લો (ફક્ત ૧ વાર)</li>
+                  <li>વધારાના વિષય અથવા ડેમો પછી ₹{SUBJECT_PRICE_INR}/વિષય UPI QR થી પેમેન્ટ કરો</li>
+                </ol>
               </div>
-
+            </div>
+          ) : (
+            <div className="space-y-5">
               <div>
-                <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">મોબાઇલ નંબર (આ જ યુઝરનેમ રહેશે)</label>
-                <div className="relative">
-                  <Phone className="absolute left-3.5 top-2.5 text-slate-400 w-4 h-4" />
-                  <input
-                    type="tel"
-                    maxLength={10}
-                    required
-                    value={signupPhone}
-                    onChange={(e) => setSignupPhone(e.target.value.replace(/\D/g, ""))}
-                    placeholder="૧૦ અંકનો નંબર..."
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-10 pr-4 py-2 text-xs font-bold text-slate-800 focus:bg-white focus:border-indigo-500 transition"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">શાળાનું નામ</label>
-                <div className="relative">
-                  <School className="absolute left-3.5 top-2.5 text-slate-400 w-4 h-4" />
-                  <input
-                    type="text"
-                    required
-                    value={signupSchool}
-                    onChange={(e) => setSignupSchool(e.target.value)}
-                    placeholder="શાળાનું સરનામું/નામ..."
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-10 pr-4 py-2 text-xs font-bold text-slate-800 focus:bg-white focus:border-indigo-500 transition"
-                  />
-                </div>
-              </div>
-
-              {/* Subjects Permanent Selection */}
-              <div>
-                <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">તમારા વિષયો (પછીથી બદલી શકાશે નહીં ⚠️)</label>
-                <p className="text-[9px] text-rose-500 font-bold mb-1.5">* જે વિષય આયોજન કરવા હોય તે જ સિલેક્ટ કરો.</p>
-                <div className="flex flex-wrap gap-1.5">
-                  {subjectsList.filter(s => s !== "અન્ય").map((subj) => {
-                    const isSelected = signupSubjects.includes(subj);
-                    return (
-                      <button
-                        key={subj}
-                        type="button"
-                        onClick={() => toggleSignupSubject(subj)}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                          isSelected
-                            ? "bg-indigo-600 text-white shadow-sm"
-                            : "bg-slate-100 text-slate-600 hover:bg-slate-200 border border-slate-200"
-                        }`}
-                      >
-                        {subj}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* UPI Payment steps */}
-              <div className="bg-indigo-950 text-white p-4 rounded-2xl border border-indigo-800 space-y-3 shadow-inner">
-                <div className="flex items-center gap-2 border-b border-indigo-800 pb-2">
-                  <QrCode className="w-5 h-5 text-amber-400 shrink-0" />
-                  <span className="text-xs font-extrabold font-display">લાઇસન્સ સક્રિયકરણ પેમેન્ટ (₹299/વાર્ષિક)</span>
-                </div>
-
-                <div className="flex items-center gap-3 bg-white/5 p-2.5 rounded-xl border border-white/10">
-                  <div className="w-14 h-14 bg-white p-1 rounded-lg shrink-0 flex items-center justify-center">
-                    {/* Simulated visual high-fidelity QR Code box */}
-                    <div className="grid grid-cols-4 gap-1 w-full h-full text-slate-900">
-                      <div className="bg-slate-900 rounded-sm"></div>
-                      <div className="bg-slate-900 rounded-sm"></div>
-                      <div className="bg-slate-50 rounded-sm"></div>
-                      <div className="bg-slate-900 rounded-sm"></div>
-                      <div className="bg-slate-50 rounded-sm"></div>
-                      <div className="bg-slate-900 rounded-sm"></div>
-                      <div className="bg-slate-900 rounded-sm"></div>
-                      <div className="bg-slate-50 rounded-sm"></div>
-                      <div className="bg-slate-900 rounded-sm"></div>
-                      <div className="bg-slate-50 rounded-sm"></div>
-                      <div className="bg-slate-900 rounded-sm"></div>
-                      <div className="bg-slate-900 rounded-sm"></div>
-                      <div className="bg-slate-900 rounded-sm"></div>
-                      <div className="bg-slate-900 rounded-sm"></div>
-                      <div className="bg-slate-50 rounded-sm"></div>
-                      <div className="bg-slate-900 rounded-sm"></div>
-                    </div>
-                  </div>
-                  <div className="text-[10px] leading-relaxed text-indigo-200">
-                    <p className="font-extrabold text-white">UPI ID: <span className="text-amber-300 select-all">lessonplan@upi</span></p>
-                    <p>કોઈપણ પેમેન્ટ એપ (GPay / PhonePe / Paytm) ખોલી આ આઇડી પર ચૂકવણી કરો અને Reference No મેળવો.</p>
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-[10px] font-bold text-indigo-300 uppercase tracking-wider mb-1">૧૨ અંકનો UPI Reference (Txn) No *</label>
-                  <input
-                    type="text"
-                    required
-                    maxLength={12}
-                    value={upiRef}
-                    onChange={(e) => setUpiRef(e.target.value.replace(/\D/g, ""))}
-                    placeholder="દા.ત. 312345678901..."
-                    className="w-full bg-white/10 text-white placeholder-slate-400 border border-indigo-700 rounded-xl px-3 py-2 text-xs font-bold text-center tracking-widest focus:outline-none focus:bg-white/20 focus:border-amber-400 transition"
-                  />
-                </div>
+                <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 font-display flex items-center gap-2">
+                  <ShieldCheck className="w-6 h-6 text-indigo-700" />
+                  એડમિન પેનલ પ્રવેશ
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-600 mt-1 leading-relaxed">
+                  માન્ય એડમિન Google એકાઉન્ટથી લોગિન કરો — પેમેન્ટ સ્ક્રીનશોટ ચકાસો અને કોઈ પણ શિક્ષક માટે કોઈ પણ વિષય અનલોક કરો.
+                </p>
               </div>
 
               <button
-                type="submit"
+                type="button"
                 disabled={loading}
-                className="w-full py-3 bg-amber-500 hover:bg-amber-400 disabled:bg-slate-300 text-slate-950 font-extrabold rounded-xl transition shadow-md flex items-center justify-center gap-1.5 text-xs cursor-pointer"
+                onClick={() => handleGoogleSignIn('admin')}
+                className="w-full py-3.5 px-5 rounded-2xl bg-indigo-900 hover:bg-indigo-800 text-white shadow-md flex items-center justify-center gap-3 text-sm sm:text-base font-extrabold transition active:scale-[0.99] cursor-pointer disabled:opacity-60"
               >
-                {loading ? "પ્રોસેસિંગ..." : "રજીસ્ટર કરો અને એડમિન મંજૂરી માટે મોકલો 🚀"}
+                {loading ? (
+                  <Loader2 className="w-5 h-5 animate-spin text-amber-300" />
+                ) : (
+                  <ShieldCheck className="w-5 h-5 text-amber-300 shrink-0" />
+                )}
+                <span>{loading ? 'ચકાસણી થઈ રહી છે...' : 'એડમિન તરીકે Google લોગિન કરો'}</span>
               </button>
-            </form>
+
+              <p className="text-[11px] text-slate-500 font-medium leading-relaxed text-center">
+                સુરક્ષા માટે એડમિન પ્રવેશ ફક્ત અધિકૃત Google એકાઉન્ટ પૂરતો મર્યાદિત છે.
+              </p>
+            </div>
           )}
-
         </div>
-
-        {/* Informative Footer */}
-        <div className="bg-slate-50 p-4 text-center border-t border-slate-100 text-[10px] text-slate-400 font-bold flex items-center justify-center gap-1">
-          <Info className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-          <span>આયોજન પોથી ૨૦૨૬. તમામ હકો સ્વાધીન.</span>
-        </div>
-
-      </div>
+      </motion.div>
     </div>
   );
 };

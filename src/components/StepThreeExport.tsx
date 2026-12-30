@@ -76,26 +76,26 @@ export const StepThreeExport: React.FC<StepThreeExportProps> = ({
           <button
             type="button"
             onClick={() => setShowPreviewModal(true)}
-            className="flex items-center justify-center gap-2 px-4 py-3 bg-indigo-600 hover:bg-indigo-550 text-white font-extrabold rounded-xl transition duration-200 active:scale-95 text-xs sm:text-sm shadow-md border border-indigo-550 cursor-pointer"
+            className="flex items-center justify-center gap-2 px-4 py-3.5 bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold rounded-xl transition duration-200 active:scale-95 text-xs sm:text-sm shadow-md border border-indigo-500 cursor-pointer"
           >
             <Eye className="w-4.5 h-4.5 shrink-0 text-amber-300" />
-            પ્રીવ્યુ જુઓ 👁️
+            ૧. પહેલા જુઓ (Preview)
           </button>
           <button
             type="button"
             onClick={downloadLessonPlanPdf}
-            className="flex items-center justify-center gap-2 px-4 py-3 bg-amber-500 hover:bg-amber-400 text-slate-900 font-extrabold rounded-xl transition duration-200 active:scale-95 text-xs sm:text-sm shadow-md cursor-pointer"
+            className="flex items-center justify-center gap-2 px-4 py-3.5 bg-amber-500 hover:bg-amber-400 text-slate-900 font-extrabold rounded-xl transition duration-200 active:scale-95 text-xs sm:text-sm shadow-md cursor-pointer"
           >
             <Download className="w-4 h-4 shrink-0" />
-            પ્રિન્ટ PDF સેવ કરો
+            ૨. PDF ડાઉનલોડ કરો
           </button>
           <button
             type="button"
             onClick={triggerDirectPrint}
-            className="flex items-center justify-center gap-2 px-4 py-3 bg-white/10 hover:bg-white/20 text-white font-extrabold rounded-xl border border-white/20 transition duration-200 active:scale-95 text-xs sm:text-sm shadow-md cursor-pointer"
+            className="flex items-center justify-center gap-2 px-4 py-3.5 bg-white/10 hover:bg-white/20 text-white font-extrabold rounded-xl border border-white/20 transition duration-200 active:scale-95 text-xs sm:text-sm shadow-md cursor-pointer"
           >
             <FileSpreadsheet className="w-4 h-4 shrink-0 text-emerald-300" />
-            ડાયરેક્ટ પ્રિન્ટ કરો
+            ૩. સીધું પ્રિન્ટ કરો
           </button>
         </div>
       </div>
@@ -180,18 +180,27 @@ export const StepThreeExport: React.FC<StepThreeExportProps> = ({
           </div>
         ) : (
           <div className="space-y-2 max-h-[220px] overflow-y-auto pr-1">
-            {savedPlans.map((plan) => (
+            {savedPlans.map((plan) => {
+              const isTraining = !!(plan.rows?.[0]?.subject?.includes("તાલીમ") || plan.rows?.[0]?.subject?.toLowerCase().includes("training"));
+              return (
               <div 
                 key={plan.date} 
-                className="flex items-center justify-between p-2 rounded-lg bg-slate-50 hover:bg-indigo-50/50 border border-slate-200/60 transition"
+                className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 hover:bg-indigo-50/50 border border-slate-200/70 transition"
               >
                 <div className="flex flex-col">
                   <span className="text-xs font-bold text-slate-800">
                     📅 {formatDateGujarati(plan.date)}
                   </span>
-                  <span className="text-[9px] font-semibold text-indigo-700 bg-indigo-50 px-1 py-0.5 rounded border border-indigo-100 mt-1 max-w-max">
-                    {plan.meta.dayOfWeek}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                    <span className="text-[10px] font-semibold text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded border border-indigo-100">
+                      {plan.meta.dayOfWeek}
+                    </span>
+                    {isTraining && (
+                      <span className="text-[10px] font-extrabold text-amber-900 bg-amber-100 px-1.5 py-0.5 rounded border border-amber-300">
+                        🎓 તાલીમ (Training)
+                      </span>
+                    )}
+                  </div>
                 </div>
                 <div className="flex items-center gap-1.5">
                   <button
@@ -201,22 +210,25 @@ export const StepThreeExport: React.FC<StepThreeExportProps> = ({
                       setActiveStep(2); // Jump to editor on load!
                       setStatusMsg({ type: "success", msg: `${formatDateGujarati(plan.date)} નું આયોજન કોષ્ટકમાં સફળતાપૂર્વક લોડ કરવામાં આવ્યું છે!` });
                     }}
-                    className="p-1.5 bg-indigo-50 hover:bg-indigo-150 text-indigo-700 rounded-md transition border border-indigo-100 cursor-pointer"
-                    title="કોષ્ટક માં ખોલો"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 font-bold text-[11px] rounded-lg transition border border-indigo-200 cursor-pointer"
+                    title="કોષ્ટકમાં ખોલો"
                   >
                     <FolderOpen className="w-3.5 h-3.5" />
+                    ખોલો
                   </button>
                   <button
                     type="button"
                     onClick={() => deleteSavedPlan(plan.date)}
-                    className="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-md transition border border-rose-100 cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-[11px] rounded-lg transition border border-rose-200 cursor-pointer"
                     title="કાઢી નાખો"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
+                    હટાવો
                   </button>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

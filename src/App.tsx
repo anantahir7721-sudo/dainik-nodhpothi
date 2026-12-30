@@ -23,9 +23,26 @@ import {
   LogOut,
   Sliders,
   CalendarRange,
-  CalendarDays
+  CalendarDays,
+  HelpCircle,
+  QrCode,
+  ShieldCheck,
+  Loader2,
+  Lock
 } from "lucide-react";
 import { motion } from "motion/react";
+import { onAuthStateChanged, signOut, User as FirebaseUser } from "firebase/auth";
+import { doc, getDoc, onSnapshot, serverTimestamp, setDoc, updateDoc } from "firebase/firestore";
+import { auth, db, handleFirestoreError, OperationType, testConnection } from "./firebase";
+import {
+  ADMIN_BOOTSTRAP_EMAIL,
+  DEMO_DAYS,
+  SUBJECT_PRICE_INR,
+  UserProfileDoc,
+  addDaysYmd,
+  computeAccessState,
+  formatLocalYmd,
+} from "./utils/accessControl";
 
 import { LessonPlanRow, LessonPlanMeta, DatabaseRow, SavedLessonPlan, UserSession, WeeklyTimetable } from "./types";
 import { StepOneProfile } from "./components/StepOneProfile";
@@ -33,10 +50,14 @@ import { StepTwoPlanner } from "./components/StepTwoPlanner";
 import { StepThreeExport } from "./components/StepThreeExport";
 import { AuthPortal } from "./components/AuthPortal";
 import { AdminDashboard } from "./components/AdminDashboard";
+import { DemoActivationCard } from "./components/DemoActivationCard";
+import { PaymentModal } from "./components/PaymentModal";
 import { WeeklyTimetableGenerator } from "./components/WeeklyTimetableGenerator";
 import { MonthlyPlannerModal } from "./components/MonthlyPlannerModal";
 import { HomeworkCombobox } from "./components/HomeworkCombobox";
 import { UpdateNotifier } from "./components/UpdateNotifier";
+import { HelpGuideModal } from "./components/HelpGuideModal";
+import { markTrainingAndShiftPlans, saveTrainingLeaveRecord } from "./utils/trainingShift";
 
 import { jsPDF } from "jspdf";
 import html2canvas from "html2canvas";
@@ -467,6 +488,168 @@ export default function App() {
   // Show Monthly / Annual Planner Modal (GSEB 2026-27)
   const [showMonthlyModal, setShowMonthlyModal] = useState(false);
 
+  // Show simple Step-by-Step Help Guide Modal
+  const [showHelpGuide, setShowHelpGuide] = useState(false);
+
+  // Firebase Auth, Profile, Demo & Admin states
+  const [authReady, setAuthReady] = useState(false);
+  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
+  const [userProfile, setUserProfile] = useState<UserProfileDoc | null>(null);
+  const [profileLoaded, setProfileLoaded] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [loginIntent, setLoginIntent] = useState<"teacher" | "admin">("teacher");
+  const [adminAccessDeniedMsg, setAdminAccessDeniedMsg] = useState<string | null>(null);
+  const [showAdminPanel, setShowAdminPanel] = useState(false);
+  const [showPaymentModal, setShowPaymentModal] = useState(false);
+
+  // Subscribe to Firebase Auth state
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (u) => {
+      setFirebaseUser(u);
+      setAuthReady(true);
+      if (!u) {
+        setUserProfile(null);
+        setProfileLoaded(false);
+        setIsAdmin(false);
+        setShowAdminPanel(false);
+        setShowPaymentModal(false);
+      } else {
+        testConnection();
+      }
+    });
+    return unsub;
+  }, []);
+
+  // Load/Create user profile & listen live for admin unlocks
+  useEffect(() => {
+    if (!authReady || !firebaseUser) return;
+    const uid = firebaseUser.uid;
+    const email = firebaseUser.email || "";
+    const emailVerified = firebaseUser.emailVerified === true;
+    let active = true;
+    let unsubProfile: (() => void) | null = null;
+
+    const initUser = async () => {
+      setProfileLoaded(false);
+      setAdminAccessDeniedMsg(null);
+
+      // Determine admin access (bootstrapped email or /admins/{uid} allowlist doc)
+      let adminFlag =
+        emailVerified && email.toLowerCase() === ADMIN_BOOTSTRAP_EMAIL.toLowerCase();
+      if (!adminFlag && emailVerified) {
+        try {
+          const admDoc = await getDoc(doc(db, "admins", uid));
+          if (admDoc.exists()) adminFlag = true;
+        } catch {
+          // Non-admin or denied read
+        }
+      }
+
+      if (!active) return;
+      setIsAdmin(adminFlag);
+      if (loginIntent === "admin") {
+        if (adminFlag) {
+          setShowAdminPanel(true);
+        } else {
+          setAdminAccessDeniedMsg(
+            `આ Google એકાઉન્ટ (${email}) ને એડમિન પરવાનગી નથી. કૃપા કરીને અધિકૃત એડમિન એકાઉન્ટથી લોગિન કરો અથવા શિક્ષક તરીકે આગળ વધો.`
+          );
+        }
+      }
+
+      const userDocRef = doc(db, "users", uid);
+      try {
+        const snap = await getDoc(userDocRef);
+        if (!snap.exists()) {
+          await setDoc(userDocRef, {
+            uid,
+            email,
+            displayName: (firebaseUser.displayName || email.split("@")[0] || "શિક્ષક").slice(0, 120),
+            photoURL: (firebaseUser.photoURL || "").slice(0, 500),
+            schoolName: (localStorage.getItem("lp_school_name") || "").slice(0, 160),
+            role: "user",
+            demoUsed: false,
+            demoSubject: "",
+            demoStartDate: "",
+            demoEndDate: "",
+            demoActivatedAt: null,
+            unlockedSubjects: [],
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `users/${uid}`);
+      }
+
+      unsubProfile = onSnapshot(
+        userDocRef,
+        (docSnap) => {
+          if (!active) return;
+          if (docSnap.exists()) {
+            const data = docSnap.data() as UserProfileDoc;
+            setUserProfile(data);
+            setProfileLoaded(true);
+          }
+        },
+        (err) => {
+          handleFirestoreError(err, OperationType.GET, `users/${uid}`);
+        }
+      );
+    };
+
+    initUser().catch((err) => {
+      console.error("Failed to initialize user profile:", err);
+      if (active) setProfileLoaded(true);
+    });
+
+    return () => {
+      active = false;
+      if (unsubProfile) unsubProfile();
+    };
+  }, [authReady, firebaseUser, loginIntent]);
+
+  const access = useMemo(
+    () => computeAccessState(userProfile, isAdmin),
+    [userProfile, isAdmin]
+  );
+
+  const handleActivateDemo = async (subject: string) => {
+    if (!firebaseUser) return;
+    const todayStr = formatLocalYmd(new Date());
+    const endStr = addDaysYmd(todayStr, DEMO_DAYS - 1);
+    const uid = firebaseUser.uid;
+    try {
+      await updateDoc(doc(db, "users", uid), {
+        demoUsed: true,
+        demoSubject: subject,
+        demoStartDate: todayStr,
+        demoEndDate: endStr,
+        demoActivatedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      setSelectedTeacherSubjects([subject]);
+      setStatusMsg({
+        type: "success",
+        msg: `🎁 અભિનંદન! '${subject}' માટે તમારો ${DEMO_DAYS} દિવસનો ફ્રી ડેમો (${formatDateGujarati(todayStr)} થી ${formatDateGujarati(endStr)}) શરૂ થઈ ગયો છે!`,
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
+    }
+  };
+
+  const handleLogout = async () => {
+    try {
+      await signOut(auth);
+      setLoginIntent("teacher");
+      setAdminAccessDeniedMsg(null);
+      setShowAdminPanel(false);
+      setShowPaymentModal(false);
+    } catch (err) {
+      console.error("Logout failed:", err);
+    }
+  };
+
   // Master Timetable accessor
   const getMasterTimetable = (): WeeklyTimetable => {
     try {
@@ -556,7 +739,20 @@ export default function App() {
     loadSubjects();
   }, []);
 
+  // Restrict subjects shown in planner dropdowns strictly to allowed (unlocked or active demo) subjects
+  const effectiveTeacherSubjects = useMemo(() => {
+    if (!access.hasAnyActiveAccess) return [];
+    const allowedSet = new Set(access.allowedSubjects);
+    const intersection = selectedTeacherSubjects.filter((s) => allowedSet.has(s));
+    if (intersection.length > 0) return intersection;
+    return access.allowedSubjects;
+  }, [access.hasAnyActiveAccess, access.allowedSubjects, selectedTeacherSubjects]);
+
   const toggleTeacherSubject = (subj: string) => {
+    if (!access.isAdmin && !access.allowedSubjects.includes(subj)) {
+      setShowPaymentModal(true);
+      return;
+    }
     setSelectedTeacherSubjects(prev => {
       if (prev.includes(subj)) {
         if (prev.length <= 1) return prev;
@@ -652,6 +848,64 @@ export default function App() {
     });
   };
 
+  // Mark current day as Training and automatically shift its 8-period plan to the next school day
+  const handleMarkTrainingAndShift = (trainingNote: string) => {
+    if (!meta.date) {
+      setStatusMsg({
+        type: "error",
+        msg: "કૃપા કરીને પહેલા તારીખ પસંદ કરો."
+      });
+      return;
+    }
+
+    const skipSet = new Set<string>();
+    try {
+      const savedLeaves = localStorage.getItem("lp_teacher_leaves_2026");
+      if (savedLeaves) {
+        const parsed = JSON.parse(savedLeaves);
+        if (Array.isArray(parsed)) {
+          parsed.forEach((l: { date?: string }) => {
+            if (l?.date) skipSet.add(l.date);
+          });
+        }
+      }
+    } catch {
+      // ignore parse errors
+    }
+
+    const result = markTrainingAndShiftPlans({
+      plans: savedPlans,
+      targetDate: meta.date,
+      targetRowsOverride: rows,
+      targetMeta: meta,
+      trainingNote,
+      skipDates: skipSet,
+      sortOrder: "desc",
+    });
+
+    setSavedPlans(result.updatedPlans);
+    saveTrainingLeaveRecord(meta.date, trainingNote);
+
+    if (result.movedToDate && result.movedRows) {
+      setMeta({
+        ...meta,
+        date: result.movedToDate,
+        dayOfWeek: getGujaratiDay(result.movedToDate),
+      });
+      setRows(result.movedRows.map((r, i) => ({ ...r, periodNo: i + 1 })));
+      setStatusMsg({
+        type: "success",
+        msg: `✅ ${formatDateGujarati(meta.date)} ને 'તાલીમ (Training): ${trainingNote}' તરીકે સેવ કરી દીધું છે અને તેનું આયોજન આગળના દિવસે ${formatDateGujarati(result.movedToDate)} પર સુરક્ષિત ખસેડી દીધું છે!`
+      });
+    } else {
+      setRows(result.trainingPlan.rows.map((r) => ({ ...r })));
+      setStatusMsg({
+        type: "success",
+        msg: `✅ ${formatDateGujarati(meta.date)} ને 'તાલીમ (Training): ${trainingNote}' તરીકે સેવ કરી દીધું છે!`
+      });
+    }
+  };
+
   // Load selected plan back into editing form
   const loadSavedPlan = (plan: SavedLessonPlan) => {
     setMeta({ ...plan.meta });
@@ -736,6 +990,15 @@ export default function App() {
       return;
     }
 
+    if (access.isDemoOnlyMode && matchingPlansForRange.length > DEMO_DAYS) {
+      setStatusMsg({
+        type: "error",
+        msg: `ફ્રી ડેમોમાં એકસાથે વધુમાં વધુ ${DEMO_DAYS} દિવસની PDF જ ડાઉનલોડ કરી શકાય છે. સંપૂર્ણ ઍક્સેસ માટે ₹${SUBJECT_PRICE_INR}/વિષય અનલોક કરો.`
+      });
+      setShowPaymentModal(true);
+      return;
+    }
+
     setIsGeneratingRangePdf(true);
     setStatusMsg({
       type: "info",
@@ -789,14 +1052,22 @@ export default function App() {
     }
   };
 
-  // Pre-populate standard Mathematics entries for testing
+  // Pre-populate sample entries strictly from allowed (unlocked/demo) subjects
   const autoFillSampleData = () => {
+    const allowedSet = new Set(effectiveTeacherSubjects);
+    const matchingDb = LESSON_DATABASE.filter((item) => allowedSet.has(item.Subject));
+    if (matchingDb.length === 0) {
+      setStatusMsg({
+        type: "info",
+        msg: "તમારા અનલોક કરેલા વિષય માટે ઓટો-સેમ્પલ ડેટા હાલમાં ઉપલબ્ધ નથી — તમે 'જાતે લખો' મોડથી આયોજન ભરી શકો છો."
+      });
+      return;
+    }
     const updatedRows = rows.map((row, i) => {
-      // Pick sequential items from the LESSON_DATABASE for standard 9
-      const csvItem = LESSON_DATABASE[i % LESSON_DATABASE.length];
+      const csvItem = matchingDb[i % matchingDb.length];
       return {
         ...row,
-        standard: "9",
+        standard: csvItem.Standard || "9",
         subject: csvItem.Subject,
         chapter: csvItem.Chapter,
         topic: csvItem.Topic,
@@ -810,7 +1081,7 @@ export default function App() {
     setRows(updatedRows);
     setStatusMsg({
       type: "success",
-      msg: "ધોરણ 9 ગણિતના પાઠ્યક્રમ મુજબ 8 તાસનું આયોજન સફળતાપૂર્વક લોડ કરવામાં આવ્યું છે!"
+      msg: `તમારા વિષય મુજબ 8 તાસનું નમૂના આયોજન સફળતાપૂર્વક લોડ કરવામાં આવ્યું છે!`
     });
   };
 
@@ -1057,12 +1328,99 @@ export default function App() {
     };
   }, []);
 
+  // Wait for Firebase Auth & Profile hydration
+  if (!authReady || (firebaseUser && !profileLoaded)) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center gap-3 p-4 font-sans text-slate-700">
+        <Loader2 className="w-8 h-8 animate-spin text-indigo-600" />
+        <p className="text-sm font-bold">દૈનિક આયોજન પોથી લોડ થઈ રહી છે...</p>
+      </div>
+    );
+  }
+
+  // Gate 1: Not logged in (or failed admin login attempt)
+  if (!firebaseUser || adminAccessDeniedMsg) {
+    return (
+      <AuthPortal
+        adminAccessDeniedMessage={adminAccessDeniedMsg}
+        currentEmail={firebaseUser?.email}
+        onModeSelected={(mode) => setLoginIntent(mode)}
+        onClearNotice={() => setAdminAccessDeniedMsg(null)}
+      />
+    );
+  }
+
+  // Gate 2: Admin Dashboard view
+  if (isAdmin && showAdminPanel) {
+    return (
+      <AdminDashboard
+        adminEmail={firebaseUser.email || ""}
+        onClose={() => setShowAdminPanel(false)}
+      />
+    );
+  }
+
+  // Gate 3: New user (demo not yet used, no subjects unlocked) -> Offer 1-time demo OR direct ₹99 payment
+  if (!isAdmin && !access.hasAnyActiveAccess && !access.demoUsed) {
+    if (showPaymentModal) {
+      return (
+        <PaymentModal
+          isOpen={true}
+          onClose={() => setShowPaymentModal(false)}
+          userId={firebaseUser.uid}
+          userEmail={firebaseUser.email || ""}
+          userName={userProfile?.displayName || firebaseUser.displayName || ""}
+          schoolName={meta.schoolName}
+          unlockedSubjects={access.unlockedSubjects}
+          onLogout={handleLogout}
+        />
+      );
+    }
+    return (
+      <DemoActivationCard
+        userName={userProfile?.displayName || firebaseUser.displayName || ""}
+        userEmail={firebaseUser.email || ""}
+        onActivateDemo={handleActivateDemo}
+        onOpenPayment={() => setShowPaymentModal(true)}
+        onLogout={handleLogout}
+      />
+    );
+  }
+
+  // Gate 4: Demo expired & no unlocked subjects -> Blocking ₹99 UPI QR payment screen
+  if (!isAdmin && !access.hasAnyActiveAccess && access.demoUsed) {
+    return (
+      <PaymentModal
+        isOpen={true}
+        blockingMode={true}
+        onClose={() => {}}
+        userId={firebaseUser.uid}
+        userEmail={firebaseUser.email || ""}
+        userName={userProfile?.displayName || firebaseUser.displayName || ""}
+        schoolName={meta.schoolName}
+        unlockedSubjects={access.unlockedSubjects}
+        demoExpiredMessage={`તમારો ${DEMO_DAYS} દિવસનો ફ્રી ડેમો (${access.demoSubject}) પૂરો થઈ ગયો છે. આગળ વાપરવા માટે ₹${SUBJECT_PRICE_INR}/વિષય UPI QR થી પેમેન્ટ કરી સ્ક્રીનશોટ મોકલો.`}
+        onLogout={handleLogout}
+      />
+    );
+  }
+
   return (
     <div 
       data-print-scope={printScope}
       className="min-h-screen bg-slate-50 text-slate-800 pb-16 safe-bottom outline-none font-sans antialiased selection:bg-indigo-100"
     >
       <UpdateNotifier />
+
+      <PaymentModal
+        isOpen={showPaymentModal}
+        onClose={() => setShowPaymentModal(false)}
+        userId={firebaseUser.uid}
+        userEmail={firebaseUser.email || ""}
+        userName={userProfile?.displayName || firebaseUser.displayName || ""}
+        schoolName={meta.schoolName}
+        unlockedSubjects={access.unlockedSubjects}
+      />
       
       {/* Premium Elegant Header Banner */}
       <header className="bg-gradient-to-r from-blue-700 via-indigo-800 to-indigo-900 border-b border-indigo-700 shadow-lg text-white safe-top no-print">
@@ -1072,52 +1430,112 @@ export default function App() {
               <ClipboardList className="w-6 h-6 sm:w-8 sm:h-8 text-amber-300" />
             </div>
             <div className="min-w-0">
-              <span className="text-[11px] sm:text-xs uppercase tracking-wider text-indigo-200 font-bold block mb-0.5 truncate">શિક્ષક શૈક્ષણિક સહાયક • {meta.teacherName || "ગુજરાત શિક્ષક મિત્ર"}</span>
+              <span className="text-[11px] sm:text-xs uppercase tracking-wider text-indigo-200 font-bold block mb-0.5 truncate">શિક્ષક શૈક્ષણિક સહાયક • {meta.teacherName || firebaseUser.displayName || "ગુજરાત શિક્ષક મિત્ર"}</span>
               <h1 className="text-xl sm:text-2xl md:text-3xl font-extrabold tracking-tight font-display mb-0.5">દૈનિક આયોજન પોથી</h1>
-              <p className="text-[11px] sm:text-xs md:text-sm text-indigo-100/90 font-medium font-sans">
-                Gujarati Daily Lesson Planner (8-Period Format) • v{import.meta.env.VITE_APP_VERSION || "1.0.0"}
+              <p className="text-[11px] sm:text-xs md:text-sm text-indigo-100/90 font-medium font-sans truncate">
+                {firebaseUser.email} • v{import.meta.env.VITE_APP_VERSION || "1.0.0"}
               </p>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 lg:flex lg:flex-wrap items-stretch lg:items-center gap-2 sm:gap-3 w-full lg:w-auto">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:flex lg:flex-wrap items-stretch lg:items-center gap-2 sm:gap-2.5 w-full lg:w-auto">
             <button
               onClick={() => setShowMonthlyModal(true)}
-              className="flex items-center justify-center gap-2 px-3.5 sm:px-4 py-2.5 bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-slate-950 font-black rounded-xl shadow-lg border border-amber-300/60 transition-all duration-200 text-xs sm:text-sm active:scale-95 cursor-pointer ring-2 ring-amber-400/30"
+              className="flex items-center justify-center gap-2 px-3 sm:px-4 py-2.5 bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-slate-950 font-black rounded-xl shadow-lg border border-amber-300/60 transition-all duration-200 text-xs sm:text-sm active:scale-95 cursor-pointer ring-2 ring-amber-400/30"
             >
               <CalendarRange className="w-4 h-4 text-slate-950 shrink-0" />
-              માસવાર આયોજન (૨૦૨૬-૨૭) 📅
+              માસવાર આયોજન 📅
             </button>
 
             <button
               onClick={() => setShowTimetable(prev => !prev)}
-              className="flex items-center justify-center gap-2 px-3.5 sm:px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold rounded-xl shadow-md border border-indigo-500/30 transition-all duration-200 text-xs sm:text-sm active:scale-95 cursor-pointer"
+              className="flex items-center justify-center gap-2 px-3 sm:px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold rounded-xl shadow-md border border-indigo-500/30 transition-all duration-200 text-xs sm:text-sm active:scale-95 cursor-pointer"
             >
               <Clock className="w-4 h-4 text-amber-300 animate-pulse shrink-0" />
-              સાપ્તાહિક માસ્ટર ટાઇમ ટેબલ ⚡
+              ટાઇમ ટેબલ ⚡
             </button>
 
             <button
               onClick={autoFillSampleData}
-              className="flex items-center justify-center gap-2 px-3.5 sm:px-4 py-2.5 bg-white/10 hover:bg-white/20 text-white font-bold rounded-xl shadow-md border border-white/20 transition-all duration-200 text-xs sm:text-sm active:scale-95 cursor-pointer"
+              className="flex items-center justify-center gap-2 px-3 sm:px-4 py-2.5 bg-white/10 hover:bg-white/20 text-white font-bold rounded-xl shadow-md border border-white/20 transition-all duration-200 text-xs sm:text-sm active:scale-95 cursor-pointer"
             >
               <Sparkles className="w-4 h-4 fill-current text-amber-300 shrink-0" />
-              નમૂનાનો ડેટા ભરો
+              નમૂનો ભરો
+            </button>
+
+            <button
+              onClick={() => setShowHelpGuide(true)}
+              className="flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2.5 bg-emerald-500/90 hover:bg-emerald-400 text-slate-950 font-black rounded-xl shadow-md border border-emerald-300/50 transition-all duration-200 text-xs sm:text-sm active:scale-95 cursor-pointer"
+            >
+              <HelpCircle className="w-4 h-4 shrink-0" />
+              મદદ
+            </button>
+
+            {!isAdmin && access.lockedSubjects.length > 0 && (
+              <button
+                onClick={() => setShowPaymentModal(true)}
+                className="flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2.5 bg-rose-500 hover:bg-rose-400 text-white font-black rounded-xl shadow-md border border-rose-300/50 transition-all duration-200 text-xs sm:text-sm active:scale-95 cursor-pointer"
+              >
+                <QrCode className="w-4 h-4 shrink-0" />
+                અનલોક (₹{SUBJECT_PRICE_INR})
+              </button>
+            )}
+
+            {isAdmin && (
+              <button
+                onClick={() => setShowAdminPanel(true)}
+                className="flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2.5 bg-amber-300 hover:bg-amber-200 text-indigo-950 font-black rounded-xl shadow-md border border-white/40 transition-all duration-200 text-xs sm:text-sm active:scale-95 cursor-pointer"
+              >
+                <ShieldCheck className="w-4 h-4 shrink-0" />
+                એડમિન પેનલ
+              </button>
+            )}
+
+            <button
+              onClick={handleLogout}
+              className="flex items-center justify-center gap-1.5 px-3 py-2.5 bg-white/10 hover:bg-white/20 text-indigo-100 font-bold rounded-xl border border-white/20 transition-all duration-200 text-xs sm:text-sm active:scale-95 cursor-pointer"
+              title="લોગઆઉટ કરો"
+            >
+              <LogOut className="w-4 h-4 shrink-0" />
+              લોગઆઉટ
             </button>
           </div>
         </div>
+
+        {/* Active Demo Banner */}
+        {!isAdmin && access.isDemoOnlyMode && (
+          <div className="bg-amber-400 text-slate-950 px-4 py-2 text-xs font-extrabold flex flex-wrap items-center justify-center gap-2 border-t border-amber-300">
+            <Lock className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              ફ્રી ડેમો ચાલુ છે: <strong>{access.demoSubject}</strong> •{" "}
+              <strong>{access.demoDaysRemaining} દિવસ બાકી</strong> (મહત્તમ ૧ અઠવાડિયું અને ૧ વિષય)
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowPaymentModal(true)}
+              className="px-2.5 py-0.5 rounded-full bg-indigo-950 text-amber-300 text-[11px] font-black cursor-pointer hover:bg-indigo-900"
+            >
+              ₹{SUBJECT_PRICE_INR} થી અનલોક કરો
+            </button>
+          </div>
+        )}
       </header>
 
       {/* Main Content Area */}
       <main className="max-w-7xl mx-auto px-4 mt-6">
+        <HelpGuideModal
+          isOpen={showHelpGuide}
+          onClose={() => setShowHelpGuide(false)}
+        />
         
         {/* Monthly & Annual Planner Modal (GSEB Std 9 & 10 Maths/Science with Holidays & CL Popup) */}
         <MonthlyPlannerModal 
           isOpen={showMonthlyModal}
           onClose={() => setShowMonthlyModal(false)}
-          userSubjects={selectedTeacherSubjects}
+          userSubjects={effectiveTeacherSubjects}
           subjectDatabase={LESSON_DATABASE}
           timetable={getMasterTimetable()}
+          demoMaxDays={access.isDemoOnlyMode ? DEMO_DAYS : undefined}
           onPlansGenerated={(generatedPlans) => {
             setSavedPlans(prev => {
               const datesMap = new Map<string, SavedLessonPlan>();
@@ -1135,8 +1553,9 @@ export default function App() {
 
         {showTimetable && (
           <WeeklyTimetableGenerator 
-            userSubjects={selectedTeacherSubjects}
+            userSubjects={effectiveTeacherSubjects}
             subjectDatabase={LESSON_DATABASE}
+            demoMaxDays={access.isDemoOnlyMode ? DEMO_DAYS : undefined}
             onGenerationComplete={(generatedPlans) => {
               setSavedPlans(prev => {
                 const datesMap = new Map<string, SavedLessonPlan>();
@@ -1200,7 +1619,7 @@ export default function App() {
               <span className={`text-[11px] sm:text-xs md:text-sm font-extrabold transition-all duration-200 ${
                 activeStep === 1 ? "text-indigo-950" : "text-slate-400 group-hover:text-slate-600"
               }`}>
-                શિક્ષક અને વિષય
+                તમારી માહિતી
               </span>
             </button>
 
@@ -1223,9 +1642,9 @@ export default function App() {
                 ૨
               </div>
               <span className={`text-[11px] sm:text-xs md:text-sm font-extrabold transition-all duration-200 ${
-                activeStep === 2 ? "text-indigo-950" : "text-slate-405 group-hover:text-slate-600"
+                activeStep === 2 ? "text-indigo-950" : "text-slate-400 group-hover:text-slate-600"
               }`}>
-                દૈનિક આયોજન કોષ્ટક
+                આજનું આયોજન
               </span>
             </button>
 
@@ -1248,7 +1667,7 @@ export default function App() {
               <span className={`text-[11px] sm:text-xs md:text-sm font-extrabold transition-all duration-200 ${
                 activeStep === 3 ? "text-indigo-950" : "text-slate-400 group-hover:text-slate-600"
               }`}>
-                પ્રિવ્યુ અને ડાઉનલોડ
+                જુઓ &amp; PDF લો
               </span>
             </button>
           </div>
@@ -1261,10 +1680,12 @@ export default function App() {
               meta={meta}
               handleMetaChange={handleMetaChange}
               subjectsList={SUBJECTS}
-              selectedTeacherSubjects={selectedTeacherSubjects}
+              selectedTeacherSubjects={effectiveTeacherSubjects}
               toggleTeacherSubject={toggleTeacherSubject}
               setActiveStep={setActiveStep}
               isLocked={false}
+              lockedSubjects={access.lockedSubjects}
+              onLockedSubjectClick={() => setShowPaymentModal(true)}
             />
           )}
 
@@ -1278,7 +1699,7 @@ export default function App() {
               handleSubjectChange={handleSubjectChange}
               handleChapterChange={handleChapterChange}
               handleTopicChange={handleTopicChange}
-              selectedTeacherSubjects={selectedTeacherSubjects}
+              selectedTeacherSubjects={effectiveTeacherSubjects}
               autoFillSampleData={autoFillSampleData}
               clearAllRows={clearAllRows}
               saveCurrentPlan={saveCurrentPlan}
@@ -1290,6 +1711,7 @@ export default function App() {
               setOpenAidIndex={setOpenAidIndex}
               onOpenMonthlyModal={() => setShowMonthlyModal(true)}
               onOpenTimetable={() => setShowTimetable(true)}
+              onMarkTraining={handleMarkTrainingAndShift}
             />
           )}
 

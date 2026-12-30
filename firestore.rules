@@ -1,0 +1,238 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Primitive Helpers ----
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isVerifiedUser() && request.auth.uid == uid;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser()
+        && request.auth.token.email == 'anantahir7721@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin()
+        || (isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    // ---- Entity Validation Blueprints ----
+    function isValidOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'email', 'displayName', 'role',
+          'demoUsed', 'demoSubject', 'demoStartDate', 'demoEndDate',
+          'unlockedSubjects', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'photoURL', 'schoolName', 'role',
+          'demoUsed', 'demoSubject', 'demoStartDate', 'demoEndDate', 'demoActivatedAt',
+          'unlockedSubjects', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.displayName is string && data.displayName.size() <= 120
+        && isValidOptionalString(data, 'photoURL', 500)
+        && isValidOptionalString(data, 'schoolName', 160)
+        && data.role in ['user', 'admin']
+        && data.demoUsed is bool
+        && data.demoSubject is string && data.demoSubject.size() <= 80
+        && data.demoStartDate is string && data.demoStartDate.size() <= 10 && data.demoStartDate.matches('^$|^\\d{4}-\\d{2}-\\d{2}$')
+        && data.demoEndDate is string && data.demoEndDate.size() <= 10 && data.demoEndDate.matches('^$|^\\d{4}-\\d{2}-\\d{2}$')
+        && (!('demoActivatedAt' in data) || data.demoActivatedAt == null || data.demoActivatedAt is timestamp)
+        && data.unlockedSubjects is list && data.unlockedSubjects.size() <= 15
+        && (data.unlockedSubjects.size() == 0 || data.unlockedSubjects[0] is string)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPaymentRequest(data) {
+      return data.keys().hasAll([
+          'userId', 'userEmail', 'userName', 'subjects',
+          'amount', 'upiId', 'screenshotDataUrl', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'userEmail', 'userName', 'schoolName', 'subjects',
+          'amount', 'upiId', 'upiRef', 'screenshotDataUrl', 'status',
+          'adminNote', 'createdAt', 'updatedAt', 'reviewedAt', 'reviewedBy'
+        ])
+        && isValidId(data.userId)
+        && data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 160
+        && data.userName is string && data.userName.size() <= 120
+        && isValidOptionalString(data, 'schoolName', 160)
+        && data.subjects is list && data.subjects.size() >= 1 && data.subjects.size() <= 10
+        && data.subjects[0] is string
+        && data.amount is number && data.amount == data.subjects.size() * 99
+        && data.upiId is string && data.upiId.size() <= 100 && data.upiId == 'kirankatriya0603-1@oksbi'
+        && isValidOptionalString(data, 'upiRef', 60)
+        && data.screenshotDataUrl is string
+        && data.screenshotDataUrl.size() >= 20
+        && data.screenshotDataUrl.size() <= 750000
+        && data.screenshotDataUrl[0:11] == 'data:image/'
+        && data.status in ['pending', 'approved', 'rejected']
+        && isValidOptionalString(data, 'adminNote', 300)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('reviewedAt' in data) || data.reviewedAt == null || data.reviewedAt is timestamp)
+        && isValidOptionalString(data, 'reviewedBy', 160);
+    }
+
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['email', 'createdAt'])
+        && data.keys().hasOnly(['email', 'createdAt'])
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.createdAt is timestamp;
+    }
+
+    // ---- Users Collection (PII strictly owner or admin) ----
+    match /users/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.uid == request.auth.uid);
+
+      allow create: if isValidId(uid)
+        && isOwner(uid)
+        && isValidUserProfile(incoming())
+        && incoming().uid == uid
+        && incoming().uid == request.auth.uid
+        && incoming().email == request.auth.token.email
+        && incoming().role == 'user'
+        && incoming().demoUsed == false
+        && incoming().demoSubject == ''
+        && incoming().demoStartDate == ''
+        && incoming().demoEndDate == ''
+        && (!('demoActivatedAt' in incoming()) || incoming().demoActivatedAt == null)
+        && incoming().unlockedSubjects.size() == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(uid)
+        && isVerifiedUser()
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Admin override: can unlock/lock subjects, adjust demo/notes, manage roles
+          isAdmin()
+          // Owner action 1: update profile display/school/photo only
+          || (
+            isOwner(uid)
+            && incoming().role == existing().role
+            && incoming().demoUsed == existing().demoUsed
+            && incoming().demoSubject == existing().demoSubject
+            && incoming().demoStartDate == existing().demoStartDate
+            && incoming().demoEndDate == existing().demoEndDate
+            && incoming().unlockedSubjects == existing().unlockedSubjects
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'schoolName', 'photoURL', 'updatedAt'])
+          )
+          // Owner action 2: activate one-time 1-subject 1-week demo (strictly once, server timestamped)
+          || (
+            isOwner(uid)
+            && existing().demoUsed == false
+            && incoming().demoUsed == true
+            && incoming().demoSubject.size() >= 1
+            && incoming().demoStartDate.size() == 10
+            && incoming().demoEndDate.size() == 10
+            && incoming().demoActivatedAt == request.time
+            && incoming().role == existing().role
+            && incoming().unlockedSubjects == existing().unlockedSubjects
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'demoUsed', 'demoSubject', 'demoStartDate', 'demoEndDate', 'demoActivatedAt', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    // ---- Payment Requests Collection (owner or admin only) ----
+    match /paymentRequests/{requestId} {
+      allow get: if isValidId(requestId) && isVerifiedUser() && (
+        existing().userId == request.auth.uid || isAdmin()
+      );
+      allow list: if isVerifiedUser() && (
+        isAdmin() || resource.data.userId == request.auth.uid
+      );
+
+      allow create: if isValidId(requestId)
+        && isVerifiedUser()
+        && isValidPaymentRequest(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().userEmail == request.auth.token.email
+        && incoming().status == 'pending'
+        && (!('adminNote' in incoming()) || incoming().adminNote == '')
+        && (!('reviewedAt' in incoming()) || incoming().reviewedAt == null)
+        && (!('reviewedBy' in incoming()) || incoming().reviewedBy == '')
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+
+      // Only admin can approve/reject (terminal states protected for non-admins)
+      allow update: if isValidId(requestId)
+        && isVerifiedUser()
+        && isValidPaymentRequest(incoming())
+        && incoming().userId == existing().userId
+        && incoming().userEmail == existing().userEmail
+        && incoming().subjects == existing().subjects
+        && incoming().amount == existing().amount
+        && incoming().upiId == existing().upiId
+        && incoming().screenshotDataUrl == existing().screenshotDataUrl
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'adminNote', 'updatedAt', 'reviewedAt', 'reviewedBy'
+        ]);
+
+      allow delete: if isValidId(requestId) && isAdmin();
+    }
+
+    // ---- Trusted Admins Allowlist ----
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isValidId(uid)
+        && isBootstrappedAdmin()
+        && isValidAdminRecord(incoming())
+        && incoming().createdAt == request.time;
+      allow delete: if isValidId(uid) && isBootstrappedAdmin();
+    }
+
+    // ---- Startup Connection Test Sentinel ----
+    match /test/connection {
+      allow get: if isVerifiedUser();
+    }
+  }
+}

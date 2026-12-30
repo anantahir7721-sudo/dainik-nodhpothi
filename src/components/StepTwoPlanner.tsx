@@ -9,7 +9,10 @@ import {
   ChevronDown,
   Info,
   CalendarRange,
-  Clock 
+  Clock,
+  GraduationCap,
+  X,
+  ArrowRightCircle
 } from "lucide-react";
 import { motion } from "motion/react";
 import { LessonPlanRow, LessonPlanMeta, DatabaseRow } from "../types";
@@ -36,6 +39,7 @@ interface StepTwoPlannerProps {
   setOpenAidIndex: (idx: number | null) => void;
   onOpenMonthlyModal?: () => void;
   onOpenTimetable?: () => void;
+  onMarkTraining?: (trainingNote: string) => void;
 }
 
 export const StepTwoPlanner: React.FC<StepTwoPlannerProps> = ({
@@ -59,54 +63,137 @@ export const StepTwoPlanner: React.FC<StepTwoPlannerProps> = ({
   setOpenAidIndex,
   onOpenMonthlyModal,
   onOpenTimetable,
+  onMarkTraining,
 }) => {
+  const [showTrainingBox, setShowTrainingBox] = React.useState(false);
+  const [trainingNote, setTrainingNote] = React.useState("");
+
+  const handleConfirmTraining = () => {
+    if (onMarkTraining) {
+      onMarkTraining(trainingNote.trim() || "Training / તાલીમ");
+    }
+    setTrainingNote("");
+    setShowTrainingBox(false);
+  };
+
   return (
     <motion.div 
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
-      className="w-full bg-white p-5 md:p-6 rounded-2xl shadow-md border border-slate-200 no-print"
+      className="w-full bg-white p-4 sm:p-5 md:p-6 rounded-2xl shadow-md border border-slate-200 no-print"
     >
       {/* Title / Instruction bar */}
-      <div className="border-b border-indigo-100 pb-4 mb-6 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+      <div className="border-b border-indigo-100 pb-4 mb-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         <div>
-          <h2 className="text-xl font-extrabold text-indigo-950 flex items-center gap-2 font-display">
-            <span className="w-1.5 h-6 bg-indigo-650 rounded-full inline-block"></span>
-            ૨. આયોજન તારીખ અને મુખ્ય તાસ કોષ્ટક
+          <h2 className="text-lg sm:text-xl font-extrabold text-indigo-950 flex items-center gap-2 font-display">
+            <span className="w-1.5 h-6 bg-indigo-600 rounded-full inline-block"></span>
+            ૨. આજની તારીખ અને ૮ તાસનું આયોજન
           </h2>
-          <p className="text-xs text-slate-500 mt-1">અહીં તારીખ સેટ કરી નીચે આપેલા પત્રકના ૮ તાસ ભરી લો અથવા માસવાર ૧-ક્લિક આયોજનનો ઉપયોગ કરો.</p>
+          <p className="text-xs sm:text-sm text-slate-600 mt-1">
+            તારીખ પસંદ કરીને ધોરણ → વિષય → પાઠ → મુદ્દો પસંદ કરો; બાકીની વિગતો આપમેળે ભરાશે.
+          </p>
         </div>
 
         {/* Action triggers shortcut in simple row */}
         <div className="flex flex-wrap items-center gap-2">
+          {onMarkTraining && (
+            <button
+              type="button"
+              onClick={() => setShowTrainingBox(prev => !prev)}
+              className="flex items-center gap-1.5 px-3.5 py-2.5 bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-400 hover:to-amber-400 text-white font-black rounded-xl shadow-sm text-xs transition duration-150 cursor-pointer"
+            >
+              <GraduationCap className="w-4 h-4 shrink-0" />
+              તાલીમ (Training) → આગળ ખસેડો
+            </button>
+          )}
+
           {onOpenMonthlyModal && (
             <button
               type="button"
               onClick={onOpenMonthlyModal}
-              className="flex items-center gap-1.5 px-3.5 py-2 bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-slate-950 font-black rounded-lg shadow-sm text-xs transition duration-150 cursor-pointer border border-amber-300"
+              className="flex items-center gap-1.5 px-3.5 py-2.5 bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-slate-950 font-black rounded-xl shadow-sm text-xs transition duration-150 cursor-pointer border border-amber-300"
             >
-              <CalendarRange className="w-3.5 h-3.5" />
+              <CalendarRange className="w-4 h-4 shrink-0" />
               માસવાર આયોજન 📅
+            </button>
+          )}
+
+          {onOpenTimetable && (
+            <button
+              type="button"
+              onClick={onOpenTimetable}
+              className="flex items-center gap-1.5 px-3.5 py-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-900 font-bold rounded-xl border border-indigo-200 text-xs transition duration-150 cursor-pointer"
+            >
+              <Clock className="w-4 h-4 text-indigo-600 shrink-0" />
+              ટાઇમ ટેબલ
             </button>
           )}
 
           <button
             type="button"
             onClick={autoFillSampleData}
-            className="flex items-center gap-1.5 px-3.5 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-900 font-bold rounded-lg border border-indigo-200 text-xs transition duration-150 cursor-pointer"
+            className="flex items-center gap-1.5 px-3.5 py-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-900 font-bold rounded-xl border border-indigo-200 text-xs transition duration-150 cursor-pointer"
           >
-            <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
-            ઓટો ડેટા ભરો 🪄
+            <Sparkles className="w-4 h-4 text-indigo-600 shrink-0" />
+            નમૂનો ભરો
           </button>
           <button
             type="button"
             onClick={clearAllRows}
-            className="flex items-center gap-1.5 px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg text-xs transition duration-150 cursor-pointer"
+            className="flex items-center gap-1.5 px-3.5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition duration-150 cursor-pointer"
           >
-            <RefreshCw className="w-3.5 h-3.5" />
-            રદ્દ કરો (Reset)
+            <RefreshCw className="w-4 h-4 shrink-0" />
+            બધું સાફ કરો
           </button>
         </div>
       </div>
+
+      {/* Simple inline Training Day panel */}
+      {showTrainingBox && (
+        <div className="mb-5 p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-amber-50 to-orange-50 border-2 border-amber-300 shadow-sm space-y-3">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-start gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0">
+                <GraduationCap className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-black text-amber-950">
+                  આ દિવસ "તાલીમ (Training)" તરીકે નોંધો
+                </h3>
+                <p className="text-xs text-amber-900/85 mt-0.5 leading-relaxed">
+                  આજની તારીખ (<strong>{meta.date}</strong>) પર <strong>Training</strong> લખાઈ જશે અને આજનું આખું આયોજન આપમેળે <strong>આગળના શાળાના દિવસે</strong> (રવિવાર છોડીને) ખસી જશે.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowTrainingBox(false)}
+              className="p-1 text-amber-800 hover:bg-amber-200/60 rounded-lg cursor-pointer"
+              aria-label="બંધ કરો"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="flex flex-col sm:flex-row gap-2.5">
+            <input
+              type="text"
+              value={trainingNote}
+              onChange={(e) => setTrainingNote(e.target.value)}
+              placeholder="તાલીમનું નામ / સ્થળ લખો (દા.ત. BRC તાલીમ, FLN વર્કશોપ)..."
+              className="flex-1 bg-white border border-amber-300 rounded-xl px-3.5 py-2.5 text-sm font-semibold text-slate-900 focus:outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-200"
+            />
+            <button
+              type="button"
+              onClick={handleConfirmTraining}
+              className="px-5 py-2.5 bg-amber-600 hover:bg-amber-700 text-white font-black rounded-xl text-xs sm:text-sm shadow transition flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+            >
+              <ArrowRightCircle className="w-4 h-4 shrink-0" />
+              તાલીમ સેવ કરો &amp; આગળ ખસેડો
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Date Pickers row */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6 max-w-2xl">
@@ -200,13 +287,14 @@ export const StepTwoPlanner: React.FC<StepTwoPlannerProps> = ({
                     <button
                       type="button"
                       onClick={() => toggleManualMode(index)}
-                      className={`px-2 py-1 rounded text-[10px] font-bold transition whitespace-nowrap cursor-pointer ${
+                      title={mMode ? "યાદીમાંથી પસંદ કરવા દબાવો" : "જાતે લખવા માટે દબાવો"}
+                      className={`px-2 py-1.5 rounded-lg text-[10.5px] font-bold transition whitespace-nowrap cursor-pointer ${
                         mMode 
-                          ? "bg-amber-100 text-amber-800 border border-amber-200" 
-                          : "bg-indigo-50 text-indigo-800 border border-indigo-150"
+                          ? "bg-amber-100 text-amber-900 border border-amber-300" 
+                          : "bg-indigo-50 text-indigo-900 border border-indigo-200"
                       }`}
                     >
-                      {mMode ? "✍️ જાતે લખો" : "🤖 ઓટો ડેટા"}
+                      {mMode ? "✍️ જાતે લખો" : "📋 યાદીમાંથી"}
                     </button>
                   </td>
 
@@ -397,31 +485,31 @@ export const StepTwoPlanner: React.FC<StepTwoPlannerProps> = ({
       </div>
 
       {/* Float helper footer info */}
-      <div className="flex flex-col sm:flex-row items-center justify-between gap-4 mt-6 bg-slate-50 p-4 rounded-xl border border-slate-100">
-        <div className="text-xs text-slate-500 font-medium flex items-center gap-1.5 text-right">
-          <Info className="w-4 h-4 text-indigo-600 shrink-0" />
-          <span>તમારું આયોજિત પત્રક કમ્પ્યુટર અથવા ફોન લોકલ સ્ટોરેજમાં સેવ કરવા માટે "આયોજન સેવ કરો" બટનનો ઉપયોગ કરો.</span>
+      <div className="flex flex-col sm:flex-row items-center justify-between gap-4 mt-6 bg-emerald-50/60 p-4 rounded-xl border border-emerald-100">
+        <div className="text-xs text-slate-700 font-semibold flex items-center gap-2">
+          <Info className="w-4 h-4 text-emerald-700 shrink-0" />
+          <span>આજનું આયોજન તમારા ફોન/કોમ્પ્યુટરમાં સાચવવા માટે "સેવ કરો" બટન દબાવો.</span>
         </div>
         
         <button
           type="button"
           onClick={saveCurrentPlan}
-          className="w-full sm:w-auto flex items-center justify-center gap-2 px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-sm rounded-lg shadow-sm transition transform active:scale-95 shrink-0 cursor-pointer"
+          className="w-full sm:w-auto flex items-center justify-center gap-2 px-6 py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-sm rounded-xl shadow-sm transition transform active:scale-95 shrink-0 cursor-pointer"
         >
           <Save className="w-4 h-4" />
-          આયોજન સેવ કરો (Save) 💾
+          આયોજન સેવ કરો 💾
         </button>
       </div>
 
       {/* Stepper Wizard Bottom Controls */}
-      <div className="flex flex-col sm:flex-row items-center justify-between gap-4 mt-8 pt-6 border-t border-slate-100">
+      <div className="flex flex-col sm:flex-row items-center justify-between gap-4 mt-6 pt-5 border-t border-slate-100">
         <button
           type="button"
           onClick={() => setActiveStep(1)}
-          className="w-full sm:w-auto px-6 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl flex items-center justify-center gap-2 text-sm transition-all cursor-pointer"
+          className="w-full sm:w-auto px-6 py-3 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold rounded-xl flex items-center justify-center gap-2 text-sm transition-all cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4 shrink-0" />
-          પાછલા પ્રોફાઇલ પેજ ઉપર જાઓ
+          પાછલું પેજ (તમારી માહિતી)
         </button>
         
         <button
@@ -430,9 +518,9 @@ export const StepTwoPlanner: React.FC<StepTwoPlannerProps> = ({
             saveCurrentPlan();
             setActiveStep(3);
           }}
-          className="w-full sm:w-auto px-8 py-3.5 bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold rounded-xl shadow-lg flex items-center justify-center gap-2 text-sm md:text-base border border-indigo-700 transition"
+          className="w-full sm:w-auto px-8 py-3.5 bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold rounded-xl shadow-lg flex items-center justify-center gap-2 text-sm md:text-base border border-indigo-700 transition cursor-pointer"
         >
-          ત્રીજા સ્ટેપ (પ્રિવ્યુ અને ડાઉનલોડ) પર આગળ વધો
+          આગળ વધો: જુઓ &amp; PDF ડાઉનલોડ કરો
           <ArrowRight className="w-4 h-4 shrink-0" />
         </button>
       </div>

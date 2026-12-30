@@ -54,6 +54,12 @@ import {
   formatDateGujarati 
 } from "../utils/pdfExport";
 import { HomeworkCombobox } from "./HomeworkCombobox";
+import {
+  buildTrainingRows,
+  markTrainingAndShiftPlans,
+  saveTrainingLeaveRecord,
+  isTrainingPlan,
+} from "../utils/trainingShift";
 
 interface MonthlyPlannerModalProps {
   isOpen: boolean;
@@ -62,6 +68,7 @@ interface MonthlyPlannerModalProps {
   subjectDatabase: DatabaseRow[];
   timetable: WeeklyTimetable;
   onPlansGenerated?: (generatedPlans: SavedLessonPlan[]) => void;
+  demoMaxDays?: number;
 }
 
 const GUJARATI_DAYS_LIST = ["સોમવાર", "મંગળવાર", "બુધવાર", "ગુરુવાર", "શુક્રવાર", "શનિવાર"];
@@ -72,7 +79,8 @@ export const MonthlyPlannerModal: React.FC<MonthlyPlannerModalProps> = ({
   userSubjects,
   subjectDatabase,
   timetable: initialTimetable,
-  onPlansGenerated
+  onPlansGenerated,
+  demoMaxDays
 }) => {
   // Main view state: "config" (Setup & Generate) | "hub" (Generated Plans Viewer & Export Hub)
   const [viewState, setViewState] = useState<"config" | "hub">("config");
@@ -160,6 +168,10 @@ export const MonthlyPlannerModal: React.FC<MonthlyPlannerModalProps> = ({
   // Sync to master confirmation dialog
   const [showSyncConfirm, setShowSyncConfirm] = useState(false);
 
+  // Inline Training shift state inside Hub viewer
+  const [showHubTrainingBox, setShowHubTrainingBox] = useState(false);
+  const [hubTrainingNote, setHubTrainingNote] = useState("");
+
   // Auto-set start & end dates when selected month changes
   const currentMonthEntry = useMemo(() => {
     return MONTHLY_SYLLABUS_2026_27.find(m => m.monthId === selectedMonthId) || MONTHLY_SYLLABUS_2026_27[0];
@@ -196,7 +208,8 @@ export const MonthlyPlannerModal: React.FC<MonthlyPlannerModalProps> = ({
     let limit = 0;
     const gujDays = ["રવિવાર", "સોમવાર", "મંગળવાર", "બુધવાર", "ગુરુવાર", "શુક્રવાર", "શનિવાર"];
 
-    while (current <= end && limit < 370) {
+    const maxCap = demoMaxDays && demoMaxDays > 0 ? demoMaxDays : 370;
+    while (current <= end && limit < maxCap) {
       const y = current.getFullYear();
       const m = String(current.getMonth() + 1).padStart(2, '0');
       const d = String(current.getDate()).padStart(2, '0');
@@ -212,7 +225,7 @@ export const MonthlyPlannerModal: React.FC<MonthlyPlannerModalProps> = ({
       limit++;
     }
     return dates;
-  }, [startDate, endDate]);
+  }, [startDate, endDate, demoMaxDays]);
 
   // Statistics
   const rangeStats = useMemo(() => {
@@ -246,22 +259,29 @@ export const MonthlyPlannerModal: React.FC<MonthlyPlannerModalProps> = ({
     };
   }, [datesInRange, selectedHolidays, teacherLeaves]);
 
-  // Add teacher leave
+  // Add teacher leave or training
   const handleAddLeave = () => {
     if (!newLeaveDate) {
-      alert("કૃપા કરીને રજાની તારીખ પસંદ કરો.");
+      setFeedbackMsg({ type: "error", text: "કૃપા કરીને રજા / તાલીમની તારીખ પસંદ કરો." });
       return;
     }
     if (teacherLeaves.some(l => l.date === newLeaveDate)) {
-      alert("આ તારીખની રજા અગાઉથી ઉમેરેલી છે.");
+      setFeedbackMsg({ type: "info", text: "આ તારીખની રજા / તાલીમ અગાઉથી ઉમેરેલી છે." });
       return;
     }
-    const updated = [...teacherLeaves, { date: newLeaveDate, leaveType: newLeaveType, reason: newLeaveReason || "અંગત કામ અર્થે" }];
+    const defaultReason = newLeaveType === "Training" ? "Training / તાલીમ" : "અંગત કામ અર્થે";
+    const updated = [...teacherLeaves, { date: newLeaveDate, leaveType: newLeaveType, reason: newLeaveReason || defaultReason }];
     updated.sort((a, b) => a.date.localeCompare(b.date));
     setTeacherLeaves(updated);
     localStorage.setItem("lp_teacher_leaves_2026", JSON.stringify(updated));
     setNewLeaveDate("");
     setNewLeaveReason("");
+    setFeedbackMsg({
+      type: "success",
+      text: newLeaveType === "Training"
+        ? "તાલીમ (Training) દિવસ ઉમેરાઈ ગયો છે! હવે આયોજન જનરેટ કરશો ત્યારે તે દિવસ Training રહેશે અને ટોપિક્સ આગળના દિવસોમાં ગોઠવાઈ જશે."
+        : "રજાની તારીખ સફળતાપૂર્વક ઉમેરાઈ ગઈ છે!"
+    });
   };
 
   const handleRemoveLeave = (dateStr: string) => {
@@ -408,23 +428,28 @@ export const MonthlyPlannerModal: React.FC<MonthlyPlannerModalProps> = ({
         continue;
       }
 
-      // 3. Handle Teacher Leave (C.L., Medical, etc.)
+      // 3. Handle Teacher Leave or Training (Training, C.L., Medical, etc.)
       if (isTeacherLeave) {
         if (leaveHandling === "leaveSheet") {
-          const leaveLabel = leaveInfo ? LEAVE_TYPE_LABELS[leaveInfo.leaveType] || "શિક્ષક રજા" : "C.L. રજા";
-          const reasonText = leaveInfo?.reason ? ` (${leaveInfo.reason})` : "";
-          const rows: LessonPlanRow[] = Array.from({ length: 8 }, (_, p) => ({
-            periodNo: p + 1,
-            standard: "",
-            subject: `શિક્ષક રજા: ${leaveLabel}`,
-            chapter: "કેઝ્યુઅલ રજા (Leave)",
-            topic: `${leaveLabel}${reasonText}`,
-            learningOutcome: "શિક્ષક રજા હોવાથી અન્ય શિક્ષક દ્વારા અવેજી તાસ સંચાલન",
-            teachingAid: "અવેજી રજિસ્ટર",
-            homework: "",
-            teachingTime: ""
-          }));
-          generatedResults.push({ date: dateStr, meta, rows });
+          if (leaveInfo?.leaveType === "Training") {
+            const rows = buildTrainingRows(leaveInfo.reason || "Training / તાલીમ");
+            generatedResults.push({ date: dateStr, meta, rows });
+          } else {
+            const leaveLabel = leaveInfo ? LEAVE_TYPE_LABELS[leaveInfo.leaveType] || "શિક્ષક રજા" : "C.L. રજા";
+            const reasonText = leaveInfo?.reason ? ` (${leaveInfo.reason})` : "";
+            const rows: LessonPlanRow[] = Array.from({ length: 8 }, (_, p) => ({
+              periodNo: p + 1,
+              standard: "",
+              subject: `શિક્ષક રજા: ${leaveLabel}`,
+              chapter: "કેઝ્યુઅલ રજા (Leave)",
+              topic: `${leaveLabel}${reasonText}`,
+              learningOutcome: "શિક્ષક રજા હોવાથી અન્ય શિક્ષક દ્વારા અવેજી તાસ સંચાલન",
+              teachingAid: "અવેજી રજિસ્ટર",
+              homework: "",
+              teachingTime: ""
+            }));
+            generatedResults.push({ date: dateStr, meta, rows });
+          }
         }
         continue;
       }
@@ -1230,6 +1255,7 @@ export const MonthlyPlannerModal: React.FC<MonthlyPlannerModalProps> = ({
                           onChange={(e) => setNewLeaveType(e.target.value as any)}
                           className="w-full bg-white border border-amber-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-900"
                         >
+                          <option value="Training">🎓 તાલીમ (Training)</option>
                           <option value="CL">C.L. (કેઝ્યુઅલ રજા)</option>
                           <option value="Medical">મેડિકલ રજા</option>
                           <option value="Duty">ઓન ડ્યુટી રજા (O.D.)</option>
@@ -1423,16 +1449,21 @@ export const MonthlyPlannerModal: React.FC<MonthlyPlannerModalProps> = ({
 
               {/* Dates List */}
               <div className="flex-1 overflow-y-auto divide-y divide-slate-150 max-h-56 md:max-h-none">
-                {filteredHubPlans.map((plan, pIdx) => {
-                  const isSelected = pIdx === selectedPlanIndex;
+                {filteredHubPlans.map((plan) => {
+                  const realIdx = generatedPlans.findIndex(gp => gp.date === plan.date);
+                  const isSelected = realIdx === selectedPlanIndex;
                   const isSun = plan.meta.dayOfWeek === "રવિવાર";
                   const isHol = plan.rows[0]?.subject.includes("જાહેર રજા");
                   const isCL = plan.rows[0]?.subject.includes("શિક્ષક રજા");
+                  const isTrain = isTrainingPlan(plan);
 
                   return (
                     <div
                       key={plan.date}
-                      onClick={() => setSelectedPlanIndex(pIdx)}
+                      onClick={() => {
+                        if (realIdx >= 0) setSelectedPlanIndex(realIdx);
+                        setShowHubTrainingBox(false);
+                      }}
                       className={`p-3.5 transition cursor-pointer flex items-center justify-between gap-2 ${
                         isSelected 
                           ? "bg-indigo-600 text-white shadow-sm" 
@@ -1451,9 +1482,9 @@ export const MonthlyPlannerModal: React.FC<MonthlyPlannerModalProps> = ({
                           </span>
                         </div>
                         <div className={`text-[11px] truncate max-w-[200px] mt-0.5 ${
-                          isSelected ? "text-indigo-100" : "text-slate-500"
+                          isSelected ? "text-indigo-100" : isTrain ? "text-amber-700 font-bold" : "text-slate-500"
                         }`}>
-                          {isSun ? "સાપ્તાહિક રજા" : isHol ? plan.rows[0].subject : isCL ? plan.rows[0].subject : `${plan.rows.filter(r => r.subject).length} તાસ આયોજન`}
+                          {isSun ? "સાપ્તાહિક રજા" : isTrain ? `🎓 ${plan.rows[0].subject}` : isHol ? plan.rows[0].subject : isCL ? plan.rows[0].subject : `${plan.rows.filter(r => r.subject).length} તાસ આયોજન`}
                         </div>
                       </div>
 
@@ -1474,8 +1505,19 @@ export const MonthlyPlannerModal: React.FC<MonthlyPlannerModalProps> = ({
                   </div>
                 </div>
 
-                {/* Batch Export & Sync Buttons */}
+                {/* Batch Export, Training Shift & Sync Buttons */}
                 <div className="flex flex-wrap items-center gap-2">
+                  {activeHubPlan && (
+                    <button
+                      type="button"
+                      onClick={() => setShowHubTrainingBox(prev => !prev)}
+                      className="px-3.5 py-2 bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-400 hover:to-amber-400 text-white font-black rounded-xl text-xs shadow-sm transition flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <GraduationCap className="w-3.5 h-3.5" />
+                      આ દિવસ તાલીમ કરો → આગળ ખસેડો
+                    </button>
+                  )}
+
                   <button
                     onClick={handleDownloadHubPdf}
                     disabled={isExportingPdf}
@@ -1503,6 +1545,68 @@ export const MonthlyPlannerModal: React.FC<MonthlyPlannerModalProps> = ({
                   </button>
                 </div>
               </div>
+
+              {/* Inline Training Shift panel inside Hub Viewer */}
+              {showHubTrainingBox && activeHubPlan && (
+                <div className="bg-gradient-to-r from-amber-50 to-orange-50 border-b-2 border-amber-300 p-4 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                  <div className="flex-1">
+                    <div className="text-xs font-black text-amber-950 mb-1">
+                      🎓 {formatDateGujarati(activeHubPlan.date)} ને તાલીમ (Training) કરો — આ દિવસનું આયોજન આગળના દિવસે ખસી જશે!
+                    </div>
+                    <input
+                      type="text"
+                      value={hubTrainingNote}
+                      onChange={(e) => setHubTrainingNote(e.target.value)}
+                      placeholder="તાલીમનું નામ / સ્થળ લખો (દા.ત. BRC તાલીમ)..."
+                      className="w-full bg-white border border-amber-300 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900"
+                    />
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const note = hubTrainingNote.trim() || "Training / તાલીમ";
+                        const skipSet = new Set<string>([
+                          ...selectedHolidays,
+                          ...teacherLeaves.map(l => l.date),
+                        ]);
+                        const result = markTrainingAndShiftPlans({
+                          plans: generatedPlans,
+                          targetDate: activeHubPlan.date,
+                          targetMeta: activeHubPlan.meta,
+                          trainingNote: note,
+                          skipDates: skipSet,
+                          sortOrder: "asc",
+                        });
+                        setGeneratedPlans(result.updatedPlans);
+                        localStorage.setItem("lp_bulk_generated_plans", JSON.stringify(result.updatedPlans));
+                        const updatedLeaves = saveTrainingLeaveRecord(activeHubPlan.date, note);
+                        setTeacherLeaves(updatedLeaves);
+                        const newIdx = result.updatedPlans.findIndex(p => p.date === activeHubPlan.date);
+                        if (newIdx >= 0) setSelectedPlanIndex(newIdx);
+                        setHubTrainingNote("");
+                        setShowHubTrainingBox(false);
+                        setFeedbackMsg({
+                          type: "success",
+                          text: result.movedToDate
+                            ? `✅ ${formatDateGujarati(activeHubPlan.date)} ને 'તાલીમ (Training)' તરીકે નોંધી દીધું છે અને તે દિવસનું આયોજન ${formatDateGujarati(result.movedToDate)} (અને આગળના ${result.shiftedDaysCount} દિવસ) પર સુરક્ષિત ખસેડી દીધું છે!`
+                            : `✅ ${formatDateGujarati(activeHubPlan.date)} ને 'તાલીમ (Training)' તરીકે નોંધી દીધું છે!`
+                        });
+                      }}
+                      className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white font-black rounded-xl text-xs shadow transition cursor-pointer"
+                    >
+                      ✅ સેવ &amp; આગળ ખસેડો
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowHubTrainingBox(false)}
+                      className="px-3 py-2 bg-white border border-amber-200 text-amber-900 font-bold rounded-xl text-xs cursor-pointer"
+                    >
+                      રદ્દ કરો
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Table View of Active Plan */}
               {activeHubPlan && (

@@ -484,11 +484,12 @@ export const DEFAULT_GAZETTED_HOLIDAYS_2026_27: GazettedHoliday[] = [
 
 export interface TeacherLeaveRecord {
   date: string;
-  leaveType: "CL" | "Medical" | "Duty" | "Special" | "Other";
+  leaveType: "CL" | "Medical" | "Duty" | "Training" | "Special" | "Other";
   reason?: string;
 }
 
 export const LEAVE_TYPE_LABELS: Record<string, string> = {
+  Training: "તાલીમ (Training)",
   CL: "C.L. (કેઝ્યુઅલ રજા)",
   Medical: "મેડિકલ રજા",
   Duty: "ઓન ડ્યુટી રજા (O.D.)",
