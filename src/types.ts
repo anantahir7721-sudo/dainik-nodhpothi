@@ -32,10 +32,30 @@ export interface DatabaseRow {
   Can_Merge?: boolean;    // Whether this topic can safely be combined with adjacent topics after a leave
 }
 
+export type SpecialEventType =
+  | "Training"
+  | "Exam"
+  | "Duty"
+  | "Holiday"
+  | "CL"
+  | "Event"
+  | "Other";
+
+export interface SpecialDayEvent {
+  startDate: string; // YYYY-MM-DD
+  endDate?: string;  // YYYY-MM-DD (optional for multi-day ranges)
+  category: SpecialEventType;
+  title: string;     // e.g. "XYZ તાલીમ", "દ્વિતીય પરીક્ષા", "CL"
+}
+
 export interface SavedLessonPlan {
   date: string;
   meta: LessonPlanMeta;
   rows: LessonPlanRow[];
+  /** Compact notes shown at the top of this day's plan for previous skipped days (e.g. "05/08 : CL") */
+  previousSkipNotes?: string[];
+  /** When set, renders ONE big full-area banner instead of repeating text in all 8 periods */
+  specialEvent?: SpecialDayEvent;
 }
 
 export interface UserSession {

@@ -46,7 +46,7 @@ import {
 
 import { LessonPlanRow, LessonPlanMeta, DatabaseRow, SavedLessonPlan, UserSession, WeeklyTimetable } from "./types";
 import { StepOneProfile } from "./components/StepOneProfile";
-import { StepTwoPlanner } from "./components/StepTwoPlanner";
+import { StepTwoPlanner, SpecialEventActionOptions } from "./components/StepTwoPlanner";
 import { StepThreeExport } from "./components/StepThreeExport";
 import { AuthPortal } from "./components/AuthPortal";
 import { AdminDashboard } from "./components/AdminDashboard";
@@ -54,10 +54,22 @@ import { DemoActivationCard } from "./components/DemoActivationCard";
 import { PaymentModal } from "./components/PaymentModal";
 import { WeeklyTimetableGenerator } from "./components/WeeklyTimetableGenerator";
 import { MonthlyPlannerModal } from "./components/MonthlyPlannerModal";
+import { EasyMonthWizard } from "./components/EasyMonthWizard";
 import { HomeworkCombobox } from "./components/HomeworkCombobox";
 import { UpdateNotifier } from "./components/UpdateNotifier";
 import { HelpGuideModal } from "./components/HelpGuideModal";
-import { markTrainingAndShiftPlans, saveTrainingLeaveRecord } from "./utils/trainingShift";
+import {
+  EVENT_CATEGORY_LABELS,
+  hasAnyTeachingContent,
+  hasPrintableContent,
+  markTrainingAndShiftPlans,
+  resolveSpecialEventForDisplay,
+  saveTrainingLeaveRecord,
+} from "./utils/trainingShift";
+import {
+  formatEventDateHeader,
+  generateHtmlVectorContent,
+} from "./utils/pdfExport";
 
 import { jsPDF } from "jspdf";
 import html2canvas from "html2canvas";
@@ -114,239 +126,7 @@ function formatDateGujarati(dateStr: string): string {
   return dateStr;
 }
 
-// Generates a fully self-contained offline-capable beautiful HTML report with vector tables & CSS
-function generateHtmlVectorContent(plans: SavedLessonPlan[], titleText: string): string {
-  const planRowsToHtml = (plan: SavedLessonPlan, idx: number) => {
-    return `
-      <div class="a4-page" style="font-family: 'Anek Gujarati', 'Inter', sans-serif; box-sizing: border-box; width: 210mm; height: 297mm; padding: 15mm; margin: 0 auto; background: white; page-break-after: always; position: relative;">
-        <div>
-          <!-- Header Portion with border style -->
-          <div style="border: 4px solid #312e81; text-align: center; border-radius: 12px; margin-bottom: 14px; background-color: #f5f7ff; padding: 10px; position: relative;">
-            <h2 style="font-size: 24px; font-weight: 800; color: #1e1b4b; margin: 0 0 4px 0;">દૈનિક આયોજન પોથી</h2>
-            
-            <div style="display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 14px; font-weight: bold; color: #334155; margin: 0 0 4px 0; line-height: 1.2;">
-              <span style="font-size: 12px; font-weight: 800; color: #4338ca;">શાળા:</span>
-              <span>${plan.meta.schoolName || "(શાળાનું નામ)"}</span>
-            </div>
-            
-            <div style="display: flex; align-items: center; justify-content: center; gap: 4px; font-size: 12px; font-weight: bold; color: #64748b; margin: 0; line-height: 1.2;">
-              <span>વિષય શિક્ષક:</span>
-              <span style="color: #3730a3; font-weight: 800;">${plan.meta.teacherName || "(નામ)"}</span>
-            </div>
-          </div>
-
-          <!-- Date / Day Bar -->
-          <div style="display: grid; grid-template-columns: 1fr 1fr; background-color: #1e1b4b; color: white; font-weight: 600; padding: 8px 16px; border-radius: 8px; margin-bottom: 12px; font-size: 13px;">
-            <div>તારીખ: <span style="color: #f59e0b; font-weight: bold;">${formatDateGujarati(plan.date)}</span></div>
-            <div style="text-align: right;">વાર: <span style="color: #f59e0b; font-weight: bold;">${plan.meta.dayOfWeek || "—"}</span></div>
-          </div>
-
-          <!-- 8-Period Table -->
-          <div style="border: 1px solid #1e1b4b; border-radius: 8px; overflow: hidden; margin-top: 10px;">
-            <table style="width: 100%; border-collapse: collapse; text-align: left;">
-              <thead>
-                <tr style="background-color: #1e1b4b; color: white; font-size: 11px; text-transform: uppercase;">
-                  <th style="padding: 8px 4px; text-align: center; border-right: 1px solid #312e81; width: 7%">તાસ</th>
-                  <th style="padding: 8px 4px; text-align: center; border-right: 1px solid #312e81; width: 13%">ધોરણ/વિષય</th>
-                  <th style="padding: 8px 6px; border-right: 1px solid #312e81; width: 18%">પ્રકરણ / પાઠ</th>
-                  <th style="padding: 8px 6px; border-right: 1px solid #312e81; width: 35%">શીખવવાનો મુદ્દો & અધ્યયન નિષ્પત્તિ</th>
-                  <th style="padding: 8px 6px; border-right: 1px solid #312e81; width: 13%">સાધન</th>
-                  <th style="padding: 8px 6px; width: 14%">ગૃહકાર્ય</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${plan.rows.map((row, rIdx) => {
-                  const bg = rIdx % 2 === 0 ? "#ffffff" : "#f8fafc";
-                  const hasContent = !!(row.subject || row.chapter || row.topic);
-                  return `
-                    <tr style="background-color: ${bg}; border-bottom: 1px solid #e2e8f0; font-size: 11px; color: #1e293b; height: 90px;">
-                      <td style="padding: 10px 4px; text-align: center; font-weight: bold; background-color: #eef2ff; border-right: 1px solid #1e1b4b; color: #1e1b4b; vertical-align: top;">${row.periodNo}</td>
-                      <td style="padding: 10px 4px; text-align: center; font-weight: bold; border-right: 1px solid #1e1b4b; color: #0f172a; vertical-align: top;">
-                        ${hasContent ? `
-                          <div style="display: flex; flex-direction: column; align-items: center; gap: 2px; width: 100%; box-sizing: border-box;">
-                            <div style="font-size: 11px; font-weight: 800; color: #4338ca; line-height: 1.2;">ધોરણ ${row.standard || ""}</div>
-                            <div style="font-size: 11.5px; font-weight: 800; color: #111827; line-height: 1.2;">${row.subject}</div>
-                          </div>
-                        ` : '<span style="color: #cbd5e1; font-weight: normal;">—</span>'}
-                      </td>
-                      <td style="padding: 10px 6px; border-right: 1px solid #1e1b4b; font-weight: 600; line-height: 1.2; vertical-align: top;">
-                        ${row.chapter ? row.chapter : '<span style="color: #cbd5e1; font-weight: normal;">—</span>'}
-                      </td>
-                      <td style="padding: 10px 6px; border-right: 1px solid #1e1b4b; line-height: 1.2; vertical-align: top;">
-                        ${row.topic ? `
-                          <div style="font-weight: bold; color: #020617; margin-bottom: 4px;">${row.topic}</div>
-                          ${row.learningOutcome ? `
-                            <div style="font-size: 9.5px; color: #047857; border-top: 1px dashed #cbd5e1; padding-top: 4px; margin-top: 5px; line-height: 1.3;">
-                              <strong style="font-weight: 800; color: #047857;">અધ્યયન નિષ્પત્તિ:</strong> ${row.learningOutcome}
-                            </div>
-                          ` : ''}
-                        ` : '<span style="color: #cbd5e1; font-weight: normal;">—</span>'}
-                      </td>
-                      <td style="padding: 10px 4px; border-right: 1px solid #1e1b4b; font-weight: 500; vertical-align: top; text-align: center;">
-                        ${row.teachingAid ? `
-                          <div style="font-size: 11px; font-weight: bold; color: #b45309; line-height: 1.2;">
-                            ${row.teachingAid}
-                          </div>
-                        ` : '<span style="color: #cbd5e1; font-weight: normal;">—</span>'}
-                      </td>
-                      <td style="padding: 10px 6px; background-color: #fffbeb; font-weight: 600; line-height: 1.2; vertical-align: top;">
-                        ${row.homework ? `<div style="color: #78350f;">${row.homework}</div>` : '<span style="color: #cbd5e1; font-weight: normal;">—</span>'}
-                      </td>
-                    </tr>
-                  `;
-                }).join("")}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <!-- Footer signatures (Positioned Absolutely at bottom to prevent html2canvas alignment compression) -->
-        <div style="position: absolute; bottom: 15mm; left: 15mm; right: 15mm;">
-          <div style="display: flex; justify-content: space-between; align-items: center; border-top: 1px solid #e2e8f0; padding-top: 8px; margin-bottom: 20px; font-size: 10px; color: #94a3b8;">
-            <span>* સંયુક્ત દૈનિક પાઠ આયોજન અહેવાલ (પત્રક પેજ ${idx + 1})</span>
-            <span>પત્રક આઈડી: LP-${plan.date?.replace(/-/g, "")}</span>
-          </div>
-
-          <div style="display: flex; justify-content: space-between; align-items: flex-end; padding: 0 10px;">
-            <div style="text-align: center; width: 180px;">
-              <div style="border-bottom: 1.5px solid #1e1b4b; width: 100%; margin-bottom: 6px;"></div>
-              <p style="font-size: 11px; font-weight: bold; color: #1e293b; margin: 0 0 2px 0;">શિક્ષકની સહી</p>
-              <p style="font-size: 10px; color: #4338ca; font-weight: bold; margin: 0;">${plan.meta.teacherName}</p>
-            </div>
-            <div style="text-align: center; width: 180px;">
-              <div style="border-bottom: 1.5px solid #1e1b4b; width: 100%; margin-bottom: 6px;"></div>
-              <p style="font-size: 11px; font-weight: bold; color: #1e293b; margin: 0 0 2px 0;">આચાર્યશ્રીની સહી</p>
-              <p style="font-size: 10px; color: #64748b; margin: 0;">${plan.meta.schoolName || "સરકારી શાળા"}</p>
-            </div>
-          </div>
-        </div>
-      </div>
-    `;
-  };
-
-  const pagesHtml = plans.map((p, i) => planRowsToHtml(p, i)).join("");
-
-  return `
-    <!DOCTYPE html>
-    <html lang="gu">
-    <head>
-      <meta charset="UTF-8">
-      <meta name="viewport" content="width=device-width, initial-scale=1.0">
-      <title>${titleText}</title>
-      <style>
-        @import url('https://fonts.googleapis.com/css2?family=Anek+Gujarati:wght@400;600;800&family=Inter:wght@400;600;700&display=swap');
-        
-        body {
-          margin: 0;
-          padding: 0;
-          background-color: #f1f5f9;
-          font-family: 'Anek Gujarati', 'Inter', sans-serif;
-          -webkit-print-color-adjust: exact;
-          print-color-adjust: exact;
-        }
-
-        /* Floating interaction bar */
-        .no-print-bar {
-          background: #1e1b4b;
-          color: white;
-          padding: 12px 20px;
-          position: sticky;
-          top: 0;
-          z-index: 9999;
-          box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1);
-          font-family: 'Inter', sans-serif;
-          display: flex;
-          justify-content: space-between;
-          align-items: center;
-          border-bottom: 2px solid #4338ca;
-        }
-
-        .bar-title {
-          font-weight: bold;
-          font-size: 14px;
-          display: flex;
-          align-items: center;
-          gap: 8px;
-        }
-
-        .bar-desc {
-          font-size: 11px;
-          color: #c7d2fe;
-          margin-top: 2px;
-        }
-
-        .print-btn {
-          background: #f59e0b;
-          color: #0f172a;
-          border: none;
-          padding: 10px 18px;
-          border-radius: 8px;
-          font-weight: 800;
-          font-size: 13px;
-          cursor: pointer;
-          transition: background 0.15s;
-          box-shadow: 0 2px 4px rgba(0,0,0,0.15);
-          display: flex;
-          align-items: center;
-          gap: 6px;
-        }
-
-        .print-btn:hover {
-          background: #fbbf24;
-        }
-
-        /* Page layout */
-        .document-container {
-          padding: 20px 0;
-          display: flex;
-          flex-direction: column;
-          gap: 30px;
-        }
-
-        @media print {
-          body {
-            background-color: white;
-          }
-          .no-print-bar {
-            display: none !important;
-          }
-          .document-container {
-            padding: 0;
-            gap: 0;
-          }
-          .a4-page {
-            box-shadow: none !important;
-            border: none !important;
-            margin: 0 !important;
-            page-break-after: always;
-          }
-        }
-
-        .a4-page {
-          box-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
-          border: 1px solid #cbd5e1;
-          border-radius: 4px;
-        }
-      </style>
-    </head>
-    <body>
-      <div class="no-print-bar">
-        <div>
-          <div class="bar-title">✨ આયોજન પત્રક વેક્ટર ફાઈલ (૧૦૦% સચોટ પ્રિન્ટ)</div>
-          <div class="bar-desc">મોબાઈલ અને કોમ્પ્યુટરમાં બિલકુલ સાચું અને હાઈ-ક્વોલિટી પ્રિન્ટ મેળવવા તથા PDF બચાવવા નીચેનું બટન દબાવો.</div>
-        </div>
-        <button class="print-btn" onclick="window.print()">
-          🖨️ PDF સેવ કરો / પ્રિન્ટ મેળવો
-        </button>
-      </div>
-
-      <div class="document-container">
-        ${pagesHtml}
-      </div>
-    </body>
-    </html>
-  `;
-}
+// generateHtmlVectorContent is imported from ./utils/pdfExport so PDF, HTML, and Print stay identical.
 
 // Triggers download of formatted content string as .html file
 function downloadHtmlFile(content: string, filename: string) {
@@ -487,6 +267,9 @@ export default function App() {
 
   // Show Monthly / Annual Planner Modal (GSEB 2026-27)
   const [showMonthlyModal, setShowMonthlyModal] = useState(false);
+
+  // Show Easy 1-Month Guided Wizard (with partial chapter % + skip notes)
+  const [showEasyMonthWizard, setShowEasyMonthWizard] = useState(false);
 
   // Show simple Step-by-Step Help Guide Modal
   const [showHelpGuide, setShowHelpGuide] = useState(false);
@@ -794,9 +577,9 @@ export default function App() {
     return new Date().toISOString().split("T")[0];
   });
   
-  // Print Mode State Setup
+  // Print Mode State Setup (default false so blank/un-saved days are NEVER printed)
   const [printScope, setPrintScope] = useState<"single" | "range">("single");
-  const [includeEmptyDays, setIncludeEmptyDays] = useState<boolean>(true);
+  const [includeEmptyDays, setIncludeEmptyDays] = useState<boolean>(false);
 
   // Multi-page Range PDF States
   const [rangePdfActivePlan, setRangePdfActivePlan] = useState<SavedLessonPlan | null>(null);
@@ -855,9 +638,10 @@ export default function App() {
     });
   };
 
-  // Mark current day as Training and automatically shift its 8-period plan to the next school day
-  const handleMarkTrainingAndShift = (trainingNote: string) => {
-    if (!meta.date) {
+  // Mark current day (or multi-day range) as Training/Exam/Duty/CL/Holiday and shift plans forward
+  const handleMarkTrainingAndShift = (options: SpecialEventActionOptions) => {
+    const startDate = options.startDate || meta.date;
+    if (!startDate) {
       setStatusMsg({
         type: "error",
         msg: "કૃપા કરીને પહેલા તારીખ પસંદ કરો."
@@ -882,17 +666,27 @@ export default function App() {
 
     const result = markTrainingAndShiftPlans({
       plans: savedPlans,
-      targetDate: meta.date,
+      targetDate: startDate,
+      endDate: options.endDate,
       targetRowsOverride: rows,
       targetMeta: meta,
-      trainingNote,
+      trainingNote: options.title,
+      category: options.category,
+      mode: options.mode,
       skipDates: skipSet,
       sortOrder: "desc",
     });
 
     setSavedPlans(result.updatedPlans);
-    saveTrainingLeaveRecord(meta.date, trainingNote);
+    const leaveKind =
+      options.category === "Training"
+        ? "Training"
+        : options.category === "CL"
+        ? "CL"
+        : "Other";
+    saveTrainingLeaveRecord(startDate, options.title, options.endDate, leaveKind);
 
+    const catLabel = EVENT_CATEGORY_LABELS[options.category] || "ખાસ નોંધ";
     if (result.movedToDate && result.movedRows) {
       setMeta({
         ...meta,
@@ -902,13 +696,19 @@ export default function App() {
       setRows(result.movedRows.map((r, i) => ({ ...r, periodNo: i + 1 })));
       setStatusMsg({
         type: "success",
-        msg: `✅ ${formatDateGujarati(meta.date)} ને 'તાલીમ (Training): ${trainingNote}' તરીકે સેવ કરી દીધું છે અને તેનું આયોજન આગળના દિવસે ${formatDateGujarati(result.movedToDate)} પર સુરક્ષિત ખસેડી દીધું છે!`
+        msg:
+          options.mode === "dedicated_page"
+            ? `✅ ${result.noteAdded} નું મોટા અક્ષરનું ખાસ નોંધ પેજ સેવ કર્યું છે અને આયોજન ${formatDateGujarati(result.movedToDate)} પર ખસેડી દીધું છે!`
+            : `✅ ${catLabel} નોંધાઈ ગઈ! આયોજન ${formatDateGujarati(result.movedToDate)} પર ખસી ગયું છે અને તેની ઉપર નાની નોંધ "${result.noteAdded}" ઉમેરાઈ ગઈ છે.`
       });
     } else {
       setRows(result.trainingPlan.rows.map((r) => ({ ...r })));
       setStatusMsg({
         type: "success",
-        msg: `✅ ${formatDateGujarati(meta.date)} ને 'તાલીમ (Training): ${trainingNote}' તરીકે સેવ કરી દીધું છે!`
+        msg:
+          options.mode === "dedicated_page"
+            ? `✅ ${result.noteAdded} નું મોટા અક્ષરનું ખાસ નોંધ પેજ સેવ થઈ ગયું છે!`
+            : `✅ ${result.noteAdded} નોંધાઈ ગયું છે! (આગળના દિવસની ઉપર નાની નોંધ તરીકે બતાવાશે)`
       });
     }
   };
@@ -941,15 +741,15 @@ export default function App() {
     const plans: SavedLessonPlan[] = [];
     
     for (const dateStr of dates) {
-      // 1. Try to find an existing saved plan
+      // 1. Try to find an existing saved plan (skip empty blank sheets unless user explicitly opts in)
       const saved = savedPlans.find(p => p.date === dateStr);
-      if (saved) {
+      if (saved && (includeEmptyDays || hasPrintableContent(saved))) {
         plans.push(saved);
         continue;
       }
       
-      // 2. Try to match currently edited active plan if its date is this dateStr
-      if (meta.date === dateStr) {
+      // 2. Match currently edited active plan only if it actually has content (or includeEmptyDays is true)
+      if (meta.date === dateStr && (includeEmptyDays || hasAnyTeachingContent(rows))) {
         plans.push({
           date: dateStr,
           meta: { ...meta },
@@ -958,7 +758,7 @@ export default function App() {
         continue;
       }
       
-      // 3. Fallback: If includeEmptyDays is true, generate a beautiful empty daily lesson plan template
+      // 3. Fallback: Only generate blank empty sheet when user explicitly enables includeEmptyDays
       if (includeEmptyDays) {
         const dayName = getGujaratiDay(dateStr);
         const emptyRows = Array.from({ length: 8 }, (_, i) => ({
@@ -1287,10 +1087,13 @@ export default function App() {
     });
 
     try {
+      const existingSaved = savedPlans.find(p => p.date === meta.date);
       const currentPlan: SavedLessonPlan = {
         date: meta.date,
         meta: { ...meta },
-        rows: [...rows]
+        rows: [...rows],
+        previousSkipNotes: existingSaved?.previousSkipNotes,
+        specialEvent: existingSaved?.specialEvent,
       };
 
       const title = `દૈનિક આયોજન પત્રક (${formatDateGujarati(meta.date)})`;
@@ -1455,6 +1258,14 @@ export default function App() {
 
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:flex lg:flex-wrap items-stretch lg:items-center gap-2 sm:gap-2.5 w-full lg:w-auto">
             <button
+              onClick={() => setShowEasyMonthWizard(true)}
+              className="flex items-center justify-center gap-2 px-3 sm:px-4 py-2.5 bg-gradient-to-r from-purple-500 to-fuchsia-500 hover:from-purple-400 hover:to-fuchsia-400 text-white font-black rounded-xl shadow-lg border border-purple-300/60 transition-all duration-200 text-xs sm:text-sm active:scale-95 cursor-pointer ring-2 ring-purple-300/30"
+            >
+              <Sparkles className="w-4 h-4 text-amber-200 shrink-0" />
+              ૧ મહિનાનું સરળ આયોજન
+            </button>
+
+            <button
               onClick={() => setShowMonthlyModal(true)}
               className="flex items-center justify-center gap-2 px-3 sm:px-4 py-2.5 bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-slate-950 font-black rounded-xl shadow-lg border border-amber-300/60 transition-all duration-200 text-xs sm:text-sm active:scale-95 cursor-pointer ring-2 ring-amber-400/30"
             >
@@ -1543,6 +1354,35 @@ export default function App() {
           onClose={() => setShowHelpGuide(false)}
         />
         
+        {/* Easy 1-Month Guided Wizard (Partial % chapter selection + skip notes + auto-adjust) */}
+        <EasyMonthWizard
+          isOpen={showEasyMonthWizard}
+          onClose={() => setShowEasyMonthWizard(false)}
+          teacherMeta={meta}
+          userSubjects={effectiveTeacherSubjects}
+          standards={STANDARDS}
+          lessonDatabase={LESSON_DATABASE}
+          timetable={getMasterTimetable()}
+          demoMaxDays={access.isDemoOnlyMode ? DEMO_DAYS : undefined}
+          onPlansGenerated={(generatedPlans, summaryMsg) => {
+            setSavedPlans(prev => {
+              const datesMap = new Map<string, SavedLessonPlan>();
+              prev.forEach(p => datesMap.set(p.date, p));
+              generatedPlans.forEach(p => datesMap.set(p.date, p));
+              return Array.from(datesMap.values()).sort((a, b) => b.date.localeCompare(a.date));
+            });
+            if (generatedPlans.length > 0) {
+              setRangeStartDate(generatedPlans[0].date);
+              setRangeEndDate(generatedPlans[generatedPlans.length - 1].date);
+              const firstTeaching = generatedPlans.find(p => !p.specialEvent) || generatedPlans[0];
+              setMeta({ ...firstTeaching.meta });
+              setRows(firstTeaching.rows.map(r => ({ ...r })));
+            }
+            setStatusMsg({ type: "success", msg: summaryMsg });
+            setActiveStep(3);
+          }}
+        />
+
         {/* Monthly & Annual Planner Modal (GSEB Std 9 & 10 Maths/Science with Holidays & CL Popup) */}
         <MonthlyPlannerModal 
           isOpen={showMonthlyModal}
@@ -1725,8 +1565,10 @@ export default function App() {
               openAidIndex={openAidIndex}
               setOpenAidIndex={setOpenAidIndex}
               onOpenMonthlyModal={() => setShowMonthlyModal(true)}
+              onOpenEasyMonthWizard={() => setShowEasyMonthWizard(true)}
               onOpenTimetable={() => setShowTimetable(true)}
               onMarkTraining={handleMarkTrainingAndShift}
+              currentSkipNotes={savedPlans.find(p => p.date === meta.date)?.previousSkipNotes}
             />
           )}
 
@@ -2593,20 +2435,58 @@ export default function App() {
                 </div>
 
                 {/* 2. Date / Day Bar (તારીખ & વાર) */}
-                <div className="grid grid-cols-2 text-white font-semibold py-2 px-4 rounded-lg mb-4 text-xs" style={{ backgroundColor: "#1e1b4b" }}>
-                  <div className="flex items-center gap-1 font-display">
-                    <span>તારીખ:</span>
-                    <span className="font-bold tracking-wider text-amber-300">
-                      {plan.date ? formatDateGujarati(plan.date) : "—"}
-                    </span>
-                  </div>
-                  <div className="text-right flex items-center justify-end gap-1 font-display">
-                    <span>વાર:</span>
-                    <span className="font-bold text-amber-300">{plan.meta.dayOfWeek || "—"}</span>
-                  </div>
-                </div>
+                {(() => {
+                  const ev = resolveSpecialEventForDisplay(plan);
+                  const dateLabel =
+                    ev && ev.endDate && ev.endDate !== ev.startDate
+                      ? `${formatDateGujarati(ev.startDate)} થી ${formatDateGujarati(ev.endDate)}`
+                      : plan.date
+                      ? formatDateGujarati(plan.date)
+                      : "—";
+                  return (
+                    <>
+                      <div className="grid grid-cols-2 text-white font-semibold py-2 px-4 rounded-lg mb-2.5 text-xs" style={{ backgroundColor: "#1e1b4b" }}>
+                        <div className="flex items-center gap-1 font-display">
+                          <span>તારીખ:</span>
+                          <span className="font-bold tracking-wider text-amber-300">{dateLabel}</span>
+                        </div>
+                        <div className="text-right flex items-center justify-end gap-1 font-display">
+                          <span>વાર:</span>
+                          <span className="font-bold text-amber-300">
+                            {ev && ev.endDate && ev.endDate !== ev.startDate ? "ખાસ આયોજન" : plan.meta.dayOfWeek || "—"}
+                          </span>
+                        </div>
+                      </div>
+                      {plan.previousSkipNotes && plan.previousSkipNotes.length > 0 && (
+                        <div className="mb-2.5 px-3 py-1.5 rounded-lg text-[11px] font-extrabold" style={{ backgroundColor: "#fffbeb", border: "1.5px solid #f59e0b", borderLeft: "5px solid #d97706", color: "#78350f" }}>
+                          <span style={{ color: "#b45309", marginRight: "6px" }}>📌 અગાઉના દિવસની નોંધ:</span>
+                          {plan.previousSkipNotes.join("  |  ")}
+                        </div>
+                      )}
+                      {ev && (
+                        <div className="rounded-2xl flex flex-col items-center justify-center text-center px-10 py-16" style={{ border: "3px solid #b45309", backgroundColor: "#fffbeb", minHeight: "680px" }}>
+                          <div style={{ backgroundColor: "#d97706", color: "#ffffff", fontSize: "16px", fontWeight: 800, padding: "8px 26px", borderRadius: "999px", marginBottom: "22px" }}>
+                            {EVENT_CATEGORY_LABELS[ev.category] || "ખાસ નોંધ"}
+                          </div>
+                          <div style={{ fontSize: "22px", fontWeight: 800, color: "#1e293b", borderBottom: "2px dashed #b45309", paddingBottom: "14px", marginBottom: "22px" }}>
+                            {formatEventDateHeader(ev)}
+                          </div>
+                          <div style={{ fontSize: "46px", fontWeight: 900, color: "#78350f", lineHeight: 1.25 }}>
+                            {ev.title}
+                          </div>
+                          <div style={{ fontSize: "15px", fontWeight: 700, color: "#475569", marginTop: "18px" }}>
+                            {ev.endDate && ev.endDate !== ev.startDate
+                              ? "આ દિવસો દરમિયાન નિયમિત શિક્ષણ કાર્ય બંધ / ખાસ આયોજન"
+                              : "આ દિવસે નિયમિત શિક્ષણ કાર્ય બંધ / ખાસ આયોજન"}
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
 
-                {/* 3. 8-Period Table */}
+                {/* 3. 8-Period Table (hidden when plan is a Special Event banner) */}
+                {!resolveSpecialEventForDisplay(plan) && (
                 <div className="overflow-hidden border rounded-lg shadow-sm" style={{ borderColor: "#1e1b4b" }}>
                   <table className="w-full text-left border-collapse">
                     <thead>
@@ -2721,6 +2601,7 @@ export default function App() {
                     </tbody>
                   </table>
                 </div>
+                )}
               </div>
 
               {/* 4. Footer Section with Off-sign Lines exactly at bottom of A4 page */}
@@ -2941,12 +2822,43 @@ export default function App() {
                 </div>
 
                 {/* Date / Day Bar */}
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", backgroundColor: "#1e1b4b", color: "white", fontWeight: 600, padding: "8px 16px", borderRadius: "8px", marginBottom: "12px", fontSize: "13px" }}>
-                  <div>તારીખ: <span style={{ color: "#f59e0b", fontWeight: "bold" }}>{formatDateGujarati(plan.date)}</span></div>
-                  <div style={{ textAlign: "right" }}>વાર: <span style={{ color: "#f59e0b", fontWeight: "bold" }}>{plan.meta.dayOfWeek || "—"}</span></div>
-                </div>
+                {(() => {
+                  const ev = resolveSpecialEventForDisplay(plan);
+                  const dateLabel =
+                    ev && ev.endDate && ev.endDate !== ev.startDate
+                      ? `${formatDateGujarati(ev.startDate)} થી ${formatDateGujarati(ev.endDate)}`
+                      : formatDateGujarati(plan.date);
+                  return (
+                    <>
+                      <div style={{ display: "grid", gridTemplateColumns: "1.3fr 0.7fr", backgroundColor: "#1e1b4b", color: "white", fontWeight: 600, padding: "8px 16px", borderRadius: "8px", marginBottom: "8px", fontSize: "13px" }}>
+                        <div>તારીખ: <span style={{ color: "#f59e0b", fontWeight: "bold" }}>{dateLabel}</span></div>
+                        <div style={{ textAlign: "right" }}>વાર: <span style={{ color: "#f59e0b", fontWeight: "bold" }}>{ev && ev.endDate && ev.endDate !== ev.startDate ? "ખાસ આયોજન" : plan.meta.dayOfWeek || "—"}</span></div>
+                      </div>
+                      {plan.previousSkipNotes && plan.previousSkipNotes.length > 0 && (
+                        <div style={{ backgroundColor: "#fffbeb", border: "1.5px solid #f59e0b", borderLeft: "5px solid #d97706", borderRadius: "8px", padding: "6px 12px", marginBottom: "8px", fontSize: "11px", color: "#78350f", fontWeight: 800 }}>
+                          <span style={{ color: "#b45309", marginRight: "6px" }}>📌 અગાઉના દિવસની નોંધ:</span>
+                          {plan.previousSkipNotes.join("  |  ")}
+                        </div>
+                      )}
+                      {ev && (
+                        <div style={{ border: "3px solid #b45309", borderRadius: "16px", backgroundColor: "#fffbeb", minHeight: "680px", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", textAlign: "center", padding: "48px 32px", marginTop: "12px" }}>
+                          <div style={{ backgroundColor: "#d97706", color: "#ffffff", fontSize: "16px", fontWeight: 800, padding: "8px 26px", borderRadius: "999px", marginBottom: "22px" }}>
+                            {EVENT_CATEGORY_LABELS[ev.category] || "ખાસ નોંધ"}
+                          </div>
+                          <div style={{ fontSize: "22px", fontWeight: 800, color: "#1e293b", borderBottom: "2px dashed #b45309", paddingBottom: "14px", marginBottom: "22px" }}>
+                            {formatEventDateHeader(ev)}
+                          </div>
+                          <div style={{ fontSize: "46px", fontWeight: 900, color: "#78350f", lineHeight: 1.25 }}>
+                            {ev.title}
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
 
                 {/* Table wrapper */}
+                {!resolveSpecialEventForDisplay(plan) && (
                 <div style={{ border: "1px solid #1e1b4b", borderRadius: "8px", overflow: "hidden", marginTop: "10px" }}>
                   <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "left" }}>
                     <thead>
@@ -3013,6 +2925,7 @@ export default function App() {
                     </tbody>
                   </table>
                 </div>
+                )}
               </div>
 
               {/* Footer signatures */}

@@ -12,9 +12,50 @@ import {
   LogOut,
 } from 'lucide-react';
 import { motion } from 'motion/react';
-import { signInWithPopup, signInWithRedirect, getRedirectResult, signOut } from 'firebase/auth';
+import {
+  signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
+  signOut,
+  signInWithCredential,
+  GoogleAuthProvider,
+} from 'firebase/auth';
 import { auth, googleProvider } from '../firebase';
 import { SUBJECT_PRICE_INR, DEMO_DAYS } from '../utils/accessControl';
+
+const DEFAULT_AUTH_BRIDGE_URL =
+  import.meta.env.VITE_WEB_AUTH_BRIDGE_URL ||
+  'https://ais-pre-he5o5swgitvnn7amut3iib-908899511909.asia-southeast1.run.app';
+
+interface NativeAuthPlugin {
+  openExternalUrl?: (opts: { url: string }) => Promise<{ opened: boolean }>;
+  getLaunchAuthUrl?: () => Promise<{ url: string }>;
+  addListener?: (
+    eventName: 'nativeAuthCallback',
+    cb: (data: { url: string }) => void
+  ) => Promise<{ remove: () => Promise<void> }>;
+}
+
+function getNativeAuthPlugin(): NativeAuthPlugin | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as unknown as {
+    Capacitor?: { isNativePlatform?: () => boolean; Plugins?: { AppUpdater?: NativeAuthPlugin } };
+  };
+  if (w.Capacitor?.isNativePlatform?.() && w.Capacitor.Plugins?.AppUpdater?.openExternalUrl) {
+    return w.Capacitor.Plugins.AppUpdater;
+  }
+  return null;
+}
+
+function generateStateToken(): string {
+  try {
+    const buf = new Uint8Array(16);
+    crypto.getRandomValues(buf);
+    return Array.from(buf, (b) => b.toString(16).padStart(2, '0')).join('');
+  } catch {
+    return `${Date.now()}_${Math.random().toString(36).slice(2)}`;
+  }
+}
 
 interface AuthPortalProps {
   adminAccessDeniedMessage?: string | null;
@@ -34,38 +75,139 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [showRedirectFallback, setShowRedirectFallback] = useState(false);
 
-  // Pick up any redirect login result when returning from mobile browser auth
+  // Process deep-link callback returned from Chrome inside native Android APK
+  const handleNativeAuthUrl = React.useCallback(
+    async (rawUrl: string) => {
+      if (!rawUrl || !rawUrl.startsWith('dailylessonplanner://auth')) return;
+      const hashIdx = rawUrl.indexOf('#');
+      const queryIdx = rawUrl.indexOf('?');
+      const paramStr =
+        hashIdx >= 0 ? rawUrl.slice(hashIdx + 1) : queryIdx >= 0 ? rawUrl.slice(queryIdx + 1) : '';
+      const params = new URLSearchParams(paramStr);
+      const idToken = params.get('id_token') || '';
+      const returnedState = params.get('state') || '';
+      const intent = params.get('intent') === 'admin' ? 'admin' : 'teacher';
+
+      let expectedState = '';
+      try {
+        expectedState = localStorage.getItem('lp_native_auth_state') || '';
+        localStorage.removeItem('lp_native_auth_state');
+      } catch {
+        // ignore
+      }
+
+      if (!idToken) {
+        setErrorMsg('Google લોગિન ટોકન મળ્યો નથી. કૃપા કરીને ફરી પ્રયત્ન કરો.');
+        return;
+      }
+      if (expectedState && returnedState !== expectedState) {
+        setErrorMsg('સુરક્ષા ચકાસણી નિષ્ફળ ગઈ. કૃપા કરીને ફરીથી લોગિન કરો.');
+        return;
+      }
+
+      setLoading(true);
+      setErrorMsg(null);
+      try {
+        try {
+          sessionStorage.setItem('lp_login_intent', intent);
+        } catch {
+          // ignore
+        }
+        await signInWithCredential(auth, GoogleAuthProvider.credential(idToken));
+        if (onClearNotice) onClearNotice();
+        if (onModeSelected) onModeSelected(intent);
+      } catch (err) {
+        console.error('Native credential sign-in failed:', err);
+        setErrorMsg('Google લોગિન પૂર્ણ કરવામાં સમસ્યા આવી. ફરી પ્રયત્ન કરો.');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [onClearNotice, onModeSelected]
+  );
+
+  // Pick up native deep-link auth OR web redirect login result on mount
   React.useEffect(() => {
     let active = true;
-    getRedirectResult(auth)
-      .then((res) => {
-        if (!active || !res?.user) return;
-        const storedIntent = sessionStorage.getItem('lp_login_intent');
-        if (storedIntent === 'admin' || storedIntent === 'teacher') {
-          if (onModeSelected) onModeSelected(storedIntent);
-        }
-      })
-      .catch((err: unknown) => {
-        if (!active) return;
-        const code = (err as { code?: string })?.code || '';
-        if (code) {
-          setErrorMsg(`લોગિન પૂર્ણ ન થયું (${code}). કૃપા કરીને Chrome બ્રાઉઝરમાં ફરી પ્રયત્ન કરો.`);
-        }
-      });
+    const nativePlugin = getNativeAuthPlugin();
+    let handle: { remove: () => Promise<void> } | null = null;
+
+    if (nativePlugin) {
+      nativePlugin
+        .getLaunchAuthUrl?.()
+        .then((res) => {
+          if (active && res?.url) {
+            handleNativeAuthUrl(res.url);
+          }
+        })
+        .catch(() => {});
+
+      nativePlugin
+        .addListener?.('nativeAuthCallback', (data) => {
+          if (active && data?.url) {
+            handleNativeAuthUrl(data.url);
+          }
+        })
+        .then((h) => {
+          handle = h;
+        })
+        .catch(() => {});
+    } else {
+      getRedirectResult(auth)
+        .then((res) => {
+          if (!active || !res?.user) return;
+          const storedIntent = sessionStorage.getItem('lp_login_intent');
+          if (storedIntent === 'admin' || storedIntent === 'teacher') {
+            if (onModeSelected) onModeSelected(storedIntent);
+          }
+        })
+        .catch((err: unknown) => {
+          if (!active) return;
+          const code = (err as { code?: string })?.code || '';
+          if (code) {
+            setErrorMsg(`લોગિન પૂર્ણ ન થયું (${code}). કૃપા કરીને Chrome બ્રાઉઝરમાં ફરી પ્રયત્ન કરો.`);
+          }
+        });
+    }
+
     return () => {
       active = false;
+      if (handle) handle.remove().catch(() => {});
     };
-  }, [onModeSelected]);
+  }, [handleNativeAuthUrl, onModeSelected]);
 
   const handleGoogleSignIn = async (mode: 'teacher' | 'admin') => {
     setErrorMsg(null);
     setShowRedirectFallback(false);
-    // Save intent synchronously WITHOUT triggering a React re-render before popup opens
     try {
       sessionStorage.setItem('lp_login_intent', mode);
     } catch {
       // ignore storage errors
     }
+
+    // Native Android APK: open real Chrome auth bridge so Firebase never shows "invalid action"
+    const nativePlugin = getNativeAuthPlugin();
+    if (nativePlugin?.openExternalUrl) {
+      const state = generateStateToken();
+      try {
+        localStorage.setItem('lp_native_auth_state', state);
+      } catch {
+        // ignore
+      }
+      const bridgeUrl = `${DEFAULT_AUTH_BRIDGE_URL}/?native_auth=1&intent=${encodeURIComponent(
+        mode
+      )}&state=${encodeURIComponent(state)}`;
+      setLoading(true);
+      try {
+        await nativePlugin.openExternalUrl({ url: bridgeUrl });
+      } catch {
+        setErrorMsg('બ્રાઉઝર ખોલવામાં સમસ્યા આવી. કૃપા કરીને ફરી પ્રયત્ન કરો.');
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
     setLoading(true);
     try {
       await signInWithPopup(auth, googleProvider);

@@ -20,7 +20,7 @@ fs.copyFileSync(
 );
 console.log('Updated res/xml/file_paths.xml');
 
-// 3. Patch AndroidManifest.xml with REQUEST_INSTALL_PACKAGES permission
+// 3. Patch AndroidManifest.xml with REQUEST_INSTALL_PACKAGES and auth deep-link intent filter
 const manifestPath = path.join('android', 'app', 'src', 'main', 'AndroidManifest.xml');
 if (fs.existsSync(manifestPath)) {
   let manifest = fs.readFileSync(manifestPath, 'utf8');
@@ -29,9 +29,21 @@ if (fs.existsSync(manifestPath)) {
       '</manifest>',
       '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n</manifest>'
     );
-    fs.writeFileSync(manifestPath, manifest);
     console.log('Added REQUEST_INSTALL_PACKAGES to AndroidManifest.xml');
   }
+  if (!manifest.includes('android:scheme="dailylessonplanner"')) {
+    const intentFilter = `
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="dailylessonplanner" android:host="auth" />
+            </intent-filter>
+        </activity>`;
+    manifest = manifest.replace('</activity>', intentFilter);
+    console.log('Added dailylessonplanner://auth deep-link intent filter');
+  }
+  fs.writeFileSync(manifestPath, manifest);
 }
 
 // 4. Patch MainActivity.java to register AppUpdaterPlugin

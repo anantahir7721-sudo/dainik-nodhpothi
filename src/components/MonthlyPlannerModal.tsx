@@ -51,7 +51,8 @@ import {
   generateHtmlVectorContent, 
   convertHtmlToPdfDirectly, 
   exportPlansToCsv, 
-  formatDateGujarati 
+  formatDateGujarati,
+  formatEventDateHeader
 } from "../utils/pdfExport";
 import { HomeworkCombobox } from "./HomeworkCombobox";
 import {
@@ -59,6 +60,8 @@ import {
   markTrainingAndShiftPlans,
   saveTrainingLeaveRecord,
   isTrainingPlan,
+  resolveSpecialEventForDisplay,
+  EVENT_CATEGORY_LABELS,
 } from "../utils/trainingShift";
 
 interface MonthlyPlannerModalProps {
@@ -392,18 +395,16 @@ export const MonthlyPlannerModal: React.FC<MonthlyPlannerModalProps> = ({
       // 1. Handle Sunday
       if (isSunday) {
         if (leaveHandling === "leaveSheet") {
-          const rows: LessonPlanRow[] = Array.from({ length: 8 }, (_, p) => ({
-            periodNo: p + 1,
-            standard: "",
-            subject: "સાપ્તાહિક રજા (રવિવાર)",
-            chapter: "શાળા સાપ્તાહિક રજા",
-            topic: "સાપ્તાહિક રજા (રવિવાર)",
-            learningOutcome: "સાપ્તાહિક વિરામ અને આવનાર સપ્તાહ શૈક્ષણિક પૂર્વ તૈયારી",
-            teachingAid: "નોંધ વહી",
-            homework: "",
-            teachingTime: ""
-          }));
-          generatedResults.push({ date: dateStr, meta, rows });
+          generatedResults.push({
+            date: dateStr,
+            meta,
+            rows: buildTrainingRows(),
+            specialEvent: {
+              startDate: dateStr,
+              category: "Holiday",
+              title: "સાપ્તાહિક રજા (રવિવાર)",
+            },
+          });
         }
         continue;
       }
@@ -412,18 +413,16 @@ export const MonthlyPlannerModal: React.FC<MonthlyPlannerModalProps> = ({
       if (isHoliday) {
         if (leaveHandling === "leaveSheet") {
           const holidayTitle = holidayInfo ? holidayInfo.name : "જાહેર રજા";
-          const rows: LessonPlanRow[] = Array.from({ length: 8 }, (_, p) => ({
-            periodNo: p + 1,
-            standard: "",
-            subject: `જાહેર રજા: ${holidayTitle}`,
-            chapter: "શાળા રજા",
-            topic: `તહેવાર / વેકેશન રજા (${holidayTitle})`,
-            learningOutcome: "તહેવાર અને રાષ્ટ્રીય પર્વનું મહત્વ સમજે છે",
-            teachingAid: "દિન વિશેષ",
-            homework: "",
-            teachingTime: ""
-          }));
-          generatedResults.push({ date: dateStr, meta, rows });
+          generatedResults.push({
+            date: dateStr,
+            meta,
+            rows: buildTrainingRows(),
+            specialEvent: {
+              startDate: dateStr,
+              category: "Holiday",
+              title: holidayTitle,
+            },
+          });
         }
         continue;
       }
@@ -432,23 +431,29 @@ export const MonthlyPlannerModal: React.FC<MonthlyPlannerModalProps> = ({
       if (isTeacherLeave) {
         if (leaveHandling === "leaveSheet") {
           if (leaveInfo?.leaveType === "Training") {
-            const rows = buildTrainingRows(leaveInfo.reason || "Training / તાલીમ");
-            generatedResults.push({ date: dateStr, meta, rows });
+            generatedResults.push({
+              date: dateStr,
+              meta,
+              rows: buildTrainingRows(),
+              specialEvent: {
+                startDate: dateStr,
+                category: "Training",
+                title: leaveInfo.reason || "તાલીમ (Training)",
+              },
+            });
           } else {
-            const leaveLabel = leaveInfo ? LEAVE_TYPE_LABELS[leaveInfo.leaveType] || "શિક્ષક રજા" : "C.L. રજા";
+            const leaveLabel = leaveInfo ? LEAVE_TYPE_LABELS[leaveInfo.leaveType] || "CL" : "CL";
             const reasonText = leaveInfo?.reason ? ` (${leaveInfo.reason})` : "";
-            const rows: LessonPlanRow[] = Array.from({ length: 8 }, (_, p) => ({
-              periodNo: p + 1,
-              standard: "",
-              subject: `શિક્ષક રજા: ${leaveLabel}`,
-              chapter: "કેઝ્યુઅલ રજા (Leave)",
-              topic: `${leaveLabel}${reasonText}`,
-              learningOutcome: "શિક્ષક રજા હોવાથી અન્ય શિક્ષક દ્વારા અવેજી તાસ સંચાલન",
-              teachingAid: "અવેજી રજિસ્ટર",
-              homework: "",
-              teachingTime: ""
-            }));
-            generatedResults.push({ date: dateStr, meta, rows });
+            generatedResults.push({
+              date: dateStr,
+              meta,
+              rows: buildTrainingRows(),
+              specialEvent: {
+                startDate: dateStr,
+                category: "CL",
+                title: `${leaveLabel}${reasonText}`,
+              },
+            });
           }
         }
         continue;
@@ -1452,9 +1457,7 @@ export const MonthlyPlannerModal: React.FC<MonthlyPlannerModalProps> = ({
                 {filteredHubPlans.map((plan) => {
                   const realIdx = generatedPlans.findIndex(gp => gp.date === plan.date);
                   const isSelected = realIdx === selectedPlanIndex;
-                  const isSun = plan.meta.dayOfWeek === "રવિવાર";
-                  const isHol = plan.rows[0]?.subject.includes("જાહેર રજા");
-                  const isCL = plan.rows[0]?.subject.includes("શિક્ષક રજા");
+                  const ev = resolveSpecialEventForDisplay(plan);
                   const isTrain = isTrainingPlan(plan);
 
                   return (
@@ -1484,7 +1487,7 @@ export const MonthlyPlannerModal: React.FC<MonthlyPlannerModalProps> = ({
                         <div className={`text-[11px] truncate max-w-[200px] mt-0.5 ${
                           isSelected ? "text-indigo-100" : isTrain ? "text-amber-700 font-bold" : "text-slate-500"
                         }`}>
-                          {isSun ? "સાપ્તાહિક રજા" : isTrain ? `🎓 ${plan.rows[0].subject}` : isHol ? plan.rows[0].subject : isCL ? plan.rows[0].subject : `${plan.rows.filter(r => r.subject).length} તાસ આયોજન`}
+                          {ev ? `${EVENT_CATEGORY_LABELS[ev.category] || "નોંધ"}: ${ev.title}` : `${plan.rows.filter(r => r.subject).length} તાસ આયોજન`}
                         </div>
                       </div>
 
@@ -1624,7 +1627,39 @@ export const MonthlyPlannerModal: React.FC<MonthlyPlannerModalProps> = ({
                       </div>
                     </div>
 
-                    {/* 8 Periods Table */}
+                    {/* Compact Previous Skipped Days Note */}
+                    {activeHubPlan.previousSkipNotes && activeHubPlan.previousSkipNotes.length > 0 && (
+                      <div className="px-3.5 py-2 rounded-xl bg-amber-50 border border-amber-300 border-l-4 border-l-amber-600 text-xs font-extrabold text-amber-950">
+                        <span className="text-amber-700 mr-1.5">📌 અગાઉના દિવસની નોંધ:</span>
+                        {activeHubPlan.previousSkipNotes.join("  |  ")}
+                      </div>
+                    )}
+
+                    {/* Special Event Banner OR 8 Periods Table */}
+                    {(() => {
+                      const activeEv = resolveSpecialEventForDisplay(activeHubPlan);
+                      if (!activeEv) return null;
+                      return (
+                        <div className="rounded-2xl border-4 border-amber-600 bg-amber-50 px-6 py-16 text-center space-y-4">
+                          <span className="inline-block bg-amber-600 text-white text-xs sm:text-sm font-black px-5 py-1.5 rounded-full">
+                            {EVENT_CATEGORY_LABELS[activeEv.category] || "ખાસ નોંધ"}
+                          </span>
+                          <div className="text-lg font-extrabold text-slate-800 border-b-2 border-dashed border-amber-500 pb-2 max-w-md mx-auto">
+                            {formatEventDateHeader(activeEv)}
+                          </div>
+                          <div className="text-3xl sm:text-5xl font-black text-amber-950 leading-tight break-words">
+                            {activeEv.title}
+                          </div>
+                          <p className="text-xs sm:text-sm font-bold text-slate-600">
+                            {activeEv.endDate && activeEv.endDate !== activeEv.startDate
+                              ? "આ દિવસો દરમિયાન નિયમિત શિક્ષણ કાર્ય બંધ / ખાસ આયોજન"
+                              : "આ દિવસે નિયમિત શિક્ષણ કાર્ય બંધ / ખાસ આયોજન"}
+                          </p>
+                        </div>
+                      );
+                    })()}
+
+                    {!resolveSpecialEventForDisplay(activeHubPlan) && (
                     <div className="overflow-x-auto rounded-xl border border-slate-200">
                       <table className="w-full text-xs text-left border-collapse">
                         <thead>
@@ -1705,6 +1740,7 @@ export const MonthlyPlannerModal: React.FC<MonthlyPlannerModalProps> = ({
                         </tbody>
                       </table>
                     </div>
+                    )}
                   </div>
                 </div>
               )}

@@ -91,6 +91,7 @@ jobs:
           VITE_APP_VERSION: ${{ steps.version.outputs.name }}
           VITE_APP_VERSION_CODE: ${{ steps.version.outputs.code }}
           VITE_GITHUB_REPO: ${{ github.repository }}
+          VITE_WEB_AUTH_BRIDGE_URL: https://ais-pre-he5o5swgitvnn7amut3iib-908899511909.asia-southeast1.run.app
         run: npm run build
 
       - name: Prepare Capacitor Android project
@@ -108,17 +109,32 @@ jobs:
           npx cap sync android
           node scripts/patch-android-updater.mjs
 
+          # Generate custom launcher icons from public/icon.svg (replaces generic Capacitor icon)
+          if command -v rsvg-convert >/dev/null 2>&1 || sudo apt-get install -y -qq librsvg2-bin >/dev/null 2>&1; then
+            for pair in "mdpi:48:108" "hdpi:72:162" "xhdpi:96:216" "xxhdpi:144:324" "xxxhdpi:192:432"; do
+              IFS=":" read -r density size fgsize <<< "$pair"
+              outdir="android/app/src/main/res/mipmap-${density}"
+              mkdir -p "$outdir"
+              rsvg-convert -w "$size" -h "$size" public/icon.svg -o "$outdir/ic_launcher.png"
+              rsvg-convert -w "$size" -h "$size" public/icon.svg -o "$outdir/ic_launcher_round.png"
+              rsvg-convert -w "$fgsize" -h "$fgsize" public/icon.svg -o "$outdir/ic_launcher_foreground.png"
+            done
+            echo "Generated custom Android launcher icons from public/icon.svg"
+          else
+            echo "WARNING: rsvg-convert unavailable; keeping default icons"
+          fi
+
           echo "sdk.dir=${ANDROID_HOME}" > android/local.properties
           chmod +x android/gradlew
         shell: bash
 
-      - name: Cache stable debug keystore (fallback when release secrets unset)
+      - name: Cache stable release keystore (fallback when release secrets unset)
         uses: actions/cache@v4
         with:
-          path: ~/.android/debug.keystore
-          key: android-stable-debug-keystore-${{ github.repository_id }}-v1
+          path: ~/.android/dlp-release.keystore
+          key: android-stable-release-keystore-${{ github.repository_id }}-v1
           restore-keys: |
-            android-stable-debug-keystore-${{ github.repository_id }}-
+            android-stable-release-keystore-${{ github.repository_id }}-
 
       - name: Build Android APK
         id: apk
@@ -131,37 +147,44 @@ jobs:
           mkdir -p release-assets
 
           if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
-            echo "Building signed release APK with permanent keystore..."
+            echo "Building signed release APK with GitHub Secret keystore..."
             echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/release.keystore
-            (
-              cd android && ./gradlew assembleRelease --no-daemon \
-                -Pandroid.injected.signing.store.file="$(pwd)/app/release.keystore" \
-                -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
-                -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
-                -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
-            )
-            APK_PATH=$(find android/app/build/outputs/apk/release -name "*.apk" | head -n 1)
+            STORE_FILE="$(pwd)/android/app/release.keystore"
+            STORE_PASS="$KEYSTORE_PASSWORD"
+            ALIAS_NAME="$KEY_ALIAS"
+            KEY_PASS="$KEY_PASSWORD"
           else
-            echo "WARNING: Release keystore secrets not set. Using cached debug.keystore so consecutive updates stay compatible."
+            echo "Release keystore secrets not set; using cached non-debug release keystore..."
             mkdir -p ~/.android
-            if [ ! -f ~/.android/debug.keystore ]; then
-              echo "Generating initial stable debug.keystore..."
-              keytool -genkey -v -keystore ~/.android/debug.keystore \
-                -storepass android -alias androiddebugkey -keypass android \
+            if [ ! -f ~/.android/dlp-release.keystore ]; then
+              echo "Generating initial release keystore (CN=Daily Lesson Planner)..."
+              keytool -genkey -v -keystore ~/.android/dlp-release.keystore \
+                -storepass dlpRelease2026 -alias dlprelease -keypass dlpRelease2026 \
                 -keyalg RSA -keysize 2048 -validity 10000 \
-                -dname "CN=Android Debug,O=Android,C=US"
+                -dname "CN=Daily Lesson Planner,OU=Education,O=Gujarat School Tools,L=Gujarat,ST=GJ,C=IN"
             fi
-            (cd android && ./gradlew assembleDebug --no-daemon)
-            APK_PATH=$(find android/app/build/outputs/apk/debug -name "*.apk" | head -n 1)
+            STORE_FILE="$HOME/.android/dlp-release.keystore"
+            STORE_PASS="dlpRelease2026"
+            ALIAS_NAME="dlprelease"
+            KEY_PASS="dlpRelease2026"
             {
               echo "### APK Signing Notice"
-              echo "Built using the cached debug keystore. For **permanent lifetime in-place updates** (even after >7 days without pushes), add these 4 GitHub Repository Secrets:"
+              echo "Built a non-debuggable **Release APK** signed with the cached release keystore. For permanent lifetime updates even after >7 days without pushes, add these 4 GitHub Repository Secrets:"
               echo "- \`ANDROID_KEYSTORE_BASE64\`"
               echo "- \`KEYSTORE_PASSWORD\`"
               echo "- \`KEY_ALIAS\`"
               echo "- \`KEY_PASSWORD\`"
             } >> "$GITHUB_STEP_SUMMARY"
           fi
+
+          (
+            cd android && ./gradlew assembleRelease --no-daemon \
+              -Pandroid.injected.signing.store.file="$STORE_FILE" \
+              -Pandroid.injected.signing.store.password="$STORE_PASS" \
+              -Pandroid.injected.signing.key.alias="$ALIAS_NAME" \
+              -Pandroid.injected.signing.key.password="$KEY_PASS"
+          )
+          APK_PATH=$(find android/app/build/outputs/apk/release -name "*.apk" | head -n 1)
 
           if [ -z "$APK_PATH" ] || [ ! -f "$APK_PATH" ]; then
             echo "ERROR: APK output not found!"

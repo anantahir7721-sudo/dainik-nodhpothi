@@ -11,6 +11,8 @@ import {
   Eye
 } from "lucide-react";
 import { LessonPlanRow, LessonPlanMeta, SavedLessonPlan } from "../types";
+import { EVENT_CATEGORY_LABELS, resolveSpecialEventForDisplay } from "../utils/trainingShift";
+import { formatEventDateHeader } from "../utils/pdfExport";
 
 interface StepThreeExportProps {
   meta: LessonPlanMeta;
@@ -56,6 +58,15 @@ export const StepThreeExport: React.FC<StepThreeExportProps> = ({
   setStatusMsg,
 }) => {
   const [showPreviewModal, setShowPreviewModal] = React.useState(false);
+  const currentSavedPlan = React.useMemo(
+    () => savedPlans.find((p) => p.date === meta.date),
+    [savedPlans, meta.date]
+  );
+  const currentSpecialEvent = React.useMemo(
+    () => resolveSpecialEventForDisplay(currentSavedPlan || { date: meta.date, meta, rows }),
+    [currentSavedPlan, meta, rows]
+  );
+  const currentSkipNotes = currentSavedPlan?.previousSkipNotes || [];
 
   return (
     <div className="w-full max-w-3xl mx-auto flex flex-col gap-6 no-print">
@@ -140,7 +151,7 @@ export const StepThreeExport: React.FC<StepThreeExportProps> = ({
             className="w-3.5 h-3.5 text-indigo-600 focus:ring-indigo-500 rounded border-slate-150"
           />
           <label htmlFor="include-empty" className="text-[11px] font-bold text-indigo-950 cursor-pointer select-none">
-            બધા દિવસો પ્રિન્ટ કરો (ખાલી/અન-સેવ્ડ દિવસો સહિત પત્રક)
+            ખાલી/અન-સેવ્ડ દિવસો પણ પ્રિન્ટ કરો (બાય-ડિફોલ્ટ ફક્ત સેવ કરેલા દિવસો જ પ્રિન્ટ થશે)
           </label>
         </div>
 
@@ -181,7 +192,12 @@ export const StepThreeExport: React.FC<StepThreeExportProps> = ({
         ) : (
           <div className="space-y-2 max-h-[220px] overflow-y-auto pr-1">
             {savedPlans.map((plan) => {
-              const isTraining = !!(plan.rows?.[0]?.subject?.includes("તાલીમ") || plan.rows?.[0]?.subject?.toLowerCase().includes("training"));
+              const ev = resolveSpecialEventForDisplay(plan);
+              const noteCount = plan.previousSkipNotes?.length || 0;
+              const dateRangeText =
+                ev && ev.endDate && ev.endDate !== ev.startDate
+                  ? `${formatDateGujarati(ev.startDate)} થી ${formatDateGujarati(ev.endDate)}`
+                  : formatDateGujarati(plan.date);
               return (
               <div 
                 key={plan.date} 
@@ -189,15 +205,20 @@ export const StepThreeExport: React.FC<StepThreeExportProps> = ({
               >
                 <div className="flex flex-col">
                   <span className="text-xs font-bold text-slate-800">
-                    📅 {formatDateGujarati(plan.date)}
+                    📅 {dateRangeText}
                   </span>
                   <div className="flex flex-wrap items-center gap-1.5 mt-1">
                     <span className="text-[10px] font-semibold text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded border border-indigo-100">
-                      {plan.meta.dayOfWeek}
+                      {ev && ev.endDate && ev.endDate !== ev.startDate ? "ખાસ આયોજન" : plan.meta.dayOfWeek}
                     </span>
-                    {isTraining && (
+                    {ev && (
                       <span className="text-[10px] font-extrabold text-amber-900 bg-amber-100 px-1.5 py-0.5 rounded border border-amber-300">
-                        🎓 તાલીમ (Training)
+                        {EVENT_CATEGORY_LABELS[ev.category] || "નોંધ"} : {ev.title}
+                      </span>
+                    )}
+                    {noteCount > 0 && (
+                      <span className="text-[10px] font-bold text-amber-800 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">
+                        📌 {plan.previousSkipNotes!.join(" | ")}
                       </span>
                     )}
                   </div>
@@ -290,12 +311,52 @@ export const StepThreeExport: React.FC<StepThreeExportProps> = ({
                 </div>
 
                 {/* Date / Day strip */}
-                <div className="grid grid-cols-2 bg-gradient-to-r from-blue-900 to-indigo-950 text-white font-extrabold px-4 py-2.5 rounded-lg mb-3 shadow-md font-sans">
-                  <div>શિક્ષણ તારીખ: <span className="text-amber-400">{formatDateGujarati(meta.date)}</span></div>
-                  <div className="text-right">શિક્ષણ વાર: <span className="text-amber-400">{meta.dayOfWeek || "—"}</span></div>
+                <div className="grid grid-cols-2 bg-gradient-to-r from-blue-900 to-indigo-950 text-white font-extrabold px-4 py-2.5 rounded-lg mb-2.5 shadow-md font-sans">
+                  <div>
+                    શિક્ષણ તારીખ:{" "}
+                    <span className="text-amber-400">
+                      {currentSpecialEvent && currentSpecialEvent.endDate && currentSpecialEvent.endDate !== currentSpecialEvent.startDate
+                        ? `${formatDateGujarati(currentSpecialEvent.startDate)} થી ${formatDateGujarati(currentSpecialEvent.endDate)}`
+                        : formatDateGujarati(meta.date)}
+                    </span>
+                  </div>
+                  <div className="text-right">
+                    શિક્ષણ વાર:{" "}
+                    <span className="text-amber-400">
+                      {currentSpecialEvent && currentSpecialEvent.endDate && currentSpecialEvent.endDate !== currentSpecialEvent.startDate
+                        ? "ખાસ આયોજન"
+                        : meta.dayOfWeek || "—"}
+                    </span>
+                  </div>
                 </div>
 
-                {/* 8 Period Preview Table */}
+                {/* Compact previous skip notes strip */}
+                {currentSkipNotes.length > 0 && (
+                  <div className="mb-2.5 px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-400 border-l-4 border-l-amber-600 text-[11px] font-extrabold text-amber-950 font-sans">
+                    <span className="text-amber-700 mr-1.5">📌 અગાઉના દિવસની નોંધ:</span>
+                    {currentSkipNotes.join("  |  ")}
+                  </div>
+                )}
+
+                {/* Big Banner for Special Event OR 8 Period Preview Table */}
+                {currentSpecialEvent ? (
+                  <div className="border-4 border-amber-600 rounded-2xl bg-amber-50 min-h-[680px] flex flex-col items-center justify-center text-center px-10 py-14 font-sans">
+                    <div className="bg-amber-600 text-white text-sm font-black px-6 py-2 rounded-full mb-6">
+                      {EVENT_CATEGORY_LABELS[currentSpecialEvent.category] || "ખાસ નોંધ"}
+                    </div>
+                    <div className="text-xl font-extrabold text-slate-800 border-b-2 border-dashed border-amber-500 pb-3 mb-6">
+                      {formatEventDateHeader(currentSpecialEvent)}
+                    </div>
+                    <div className="text-5xl font-black text-amber-950 leading-tight break-words max-w-full">
+                      {currentSpecialEvent.title}
+                    </div>
+                    <p className="text-sm font-bold text-slate-600 mt-6">
+                      {currentSpecialEvent.endDate && currentSpecialEvent.endDate !== currentSpecialEvent.startDate
+                        ? "આ દિવસો દરમિયાન નિયમિત શિક્ષણ કાર્ય બંધ / ખાસ આયોજન"
+                        : "આ દિવસે નિયમિત શિક્ષણ કાર્ય બંધ / ખાસ આયોજન"}
+                    </p>
+                  </div>
+                ) : (
                 <div className="border border-indigo-950 rounded-lg overflow-hidden shadow-sm font-sans">
                   <table className="w-full text-left border-collapse text-indigo-950">
                     <thead>
@@ -355,6 +416,7 @@ export const StepThreeExport: React.FC<StepThreeExportProps> = ({
                     </tbody>
                   </table>
                 </div>
+                )}
               </div>
 
               {/* Footer signatures */}

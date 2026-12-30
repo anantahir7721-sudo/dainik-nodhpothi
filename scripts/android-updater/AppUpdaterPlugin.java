@@ -37,6 +37,60 @@ public class AppUpdaterPlugin extends Plugin {
 
     private final AtomicBoolean isDownloading = new AtomicBoolean(false);
     private final AtomicBoolean cancelRequested = new AtomicBoolean(false);
+    private String pendingAuthUrl = "";
+
+    @Override
+    protected void handleOnNewIntent(Intent intent) {
+        super.handleOnNewIntent(intent);
+        captureAuthIntent(intent);
+    }
+
+    @Override
+    public void load() {
+        super.load();
+        if (getActivity() != null) {
+            captureAuthIntent(getActivity().getIntent());
+        }
+    }
+
+    private void captureAuthIntent(Intent intent) {
+        if (intent == null || intent.getData() == null) return;
+        Uri data = intent.getData();
+        if ("dailylessonplanner".equals(data.getScheme()) && "auth".equals(data.getHost())) {
+            String fullUrl = data.toString();
+            pendingAuthUrl = fullUrl;
+            JSObject event = new JSObject();
+            event.put("url", fullUrl);
+            notifyListeners("nativeAuthCallback", event, true);
+        }
+    }
+
+    @PluginMethod
+    public void getLaunchAuthUrl(PluginCall call) {
+        JSObject ret = new JSObject();
+        ret.put("url", pendingAuthUrl != null ? pendingAuthUrl : "");
+        pendingAuthUrl = "";
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void openExternalUrl(PluginCall call) {
+        String rawUrl = call.getString("url", "");
+        if (rawUrl == null || (!rawUrl.startsWith("https://") && !rawUrl.startsWith("http://"))) {
+            call.reject("Invalid URL");
+            return;
+        }
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(rawUrl));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+            JSObject ret = new JSObject();
+            ret.put("opened", true);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("Failed to open browser: " + e.getMessage());
+        }
+    }
 
     private File getUpdatesDir() {
         File dir = new File(getContext().getFilesDir(), APK_DIR);

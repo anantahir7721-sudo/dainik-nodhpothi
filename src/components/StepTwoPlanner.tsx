@@ -15,8 +15,17 @@ import {
   ArrowRightCircle
 } from "lucide-react";
 import { motion } from "motion/react";
-import { LessonPlanRow, LessonPlanMeta, DatabaseRow } from "../types";
+import { LessonPlanRow, LessonPlanMeta, DatabaseRow, SpecialEventType } from "../types";
 import { HomeworkCombobox } from "./HomeworkCombobox";
+import { EVENT_CATEGORY_LABELS } from "../utils/trainingShift";
+
+export interface SpecialEventActionOptions {
+  title: string;
+  category: SpecialEventType;
+  startDate: string;
+  endDate?: string;
+  mode: "note_on_next_day" | "dedicated_page";
+}
 
 interface StepTwoPlannerProps {
   meta: LessonPlanMeta;
@@ -38,8 +47,10 @@ interface StepTwoPlannerProps {
   openAidIndex: number | null;
   setOpenAidIndex: (idx: number | null) => void;
   onOpenMonthlyModal?: () => void;
+  onOpenEasyMonthWizard?: () => void;
   onOpenTimetable?: () => void;
-  onMarkTraining?: (trainingNote: string) => void;
+  onMarkTraining?: (options: SpecialEventActionOptions) => void;
+  currentSkipNotes?: string[];
 }
 
 export const StepTwoPlanner: React.FC<StepTwoPlannerProps> = ({
@@ -62,17 +73,30 @@ export const StepTwoPlanner: React.FC<StepTwoPlannerProps> = ({
   openAidIndex,
   setOpenAidIndex,
   onOpenMonthlyModal,
+  onOpenEasyMonthWizard,
   onOpenTimetable,
   onMarkTraining,
+  currentSkipNotes,
 }) => {
   const [showTrainingBox, setShowTrainingBox] = React.useState(false);
   const [trainingNote, setTrainingNote] = React.useState("");
+  const [eventCategory, setEventCategory] = React.useState<SpecialEventType>("Training");
+  const [eventEndDate, setEventEndDate] = React.useState("");
+  const [eventMode, setEventMode] = React.useState<"note_on_next_day" | "dedicated_page">("note_on_next_day");
 
   const handleConfirmTraining = () => {
     if (onMarkTraining) {
-      onMarkTraining(trainingNote.trim() || "Training / તાલીમ");
+      const catLabel = EVENT_CATEGORY_LABELS[eventCategory] || "તાલીમ";
+      onMarkTraining({
+        title: trainingNote.trim() || catLabel,
+        category: eventCategory,
+        startDate: meta.date,
+        endDate: eventEndDate && eventEndDate >= meta.date ? eventEndDate : undefined,
+        mode: eventMode,
+      });
     }
     setTrainingNote("");
+    setEventEndDate("");
     setShowTrainingBox(false);
   };
 
@@ -103,7 +127,18 @@ export const StepTwoPlanner: React.FC<StepTwoPlannerProps> = ({
               className="flex items-center gap-1.5 px-3.5 py-2.5 bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-400 hover:to-amber-400 text-white font-black rounded-xl shadow-sm text-xs transition duration-150 cursor-pointer"
             >
               <GraduationCap className="w-4 h-4 shrink-0" />
-              તાલીમ (Training) → આગળ ખસેડો
+              તાલીમ / પરીક્ષા / CL → આગળ ખસેડો
+            </button>
+          )}
+
+          {onOpenEasyMonthWizard && (
+            <button
+              type="button"
+              onClick={onOpenEasyMonthWizard}
+              className="flex items-center gap-1.5 px-3.5 py-2.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-black rounded-xl shadow-sm text-xs transition duration-150 cursor-pointer"
+            >
+              <Sparkles className="w-4 h-4 text-amber-200 shrink-0" />
+              ૧ મહિનાનું સરળ આયોજન
             </button>
           )}
 
@@ -148,7 +183,15 @@ export const StepTwoPlanner: React.FC<StepTwoPlannerProps> = ({
         </div>
       </div>
 
-      {/* Simple inline Training Day panel */}
+      {/* Compact Previous Skipped Days Note Banner */}
+      {currentSkipNotes && currentSkipNotes.length > 0 && (
+        <div className="mb-4 px-3.5 py-2 rounded-xl bg-amber-50 border border-amber-300 border-l-4 border-l-amber-600 text-amber-950 text-xs font-extrabold flex flex-wrap items-center gap-2">
+          <span className="text-amber-700">📌 અગાઉના દિવસની નોંધ:</span>
+          <span>{currentSkipNotes.join("  |  ")}</span>
+        </div>
+      )}
+
+      {/* Special Day / Training / Exam / CL inline panel */}
       {showTrainingBox && (
         <div className="mb-5 p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-amber-50 to-orange-50 border-2 border-amber-300 shadow-sm space-y-3">
           <div className="flex items-start justify-between gap-2">
@@ -158,10 +201,10 @@ export const StepTwoPlanner: React.FC<StepTwoPlannerProps> = ({
               </div>
               <div>
                 <h3 className="text-sm font-black text-amber-950">
-                  આ દિવસ "તાલીમ (Training)" તરીકે નોંધો
+                  તાલીમ / પરીક્ષા / ડ્યુટી / CL નોંધો &amp; આયોજન આગળ ખસેડો
                 </h3>
                 <p className="text-xs text-amber-900/85 mt-0.5 leading-relaxed">
-                  આજની તારીખ (<strong>{meta.date}</strong>) પર <strong>Training</strong> લખાઈ જશે અને આજનું આખું આયોજન આપમેળે <strong>આગળના શાળાના દિવસે</strong> (રવિવાર છોડીને) ખસી જશે.
+                  એક દિવસ કે વધુ દિવસની રેન્જ પસંદ કરો — તે દિવસોનું શિક્ષણ આયોજન આપમેળે <strong>આગળના શાળાના દિવસે</strong> ખસી જશે અને બધા તાસમાં ફરી-ફરીને લખાશે નહીં!
                 </p>
               </div>
             </div>
@@ -175,12 +218,81 @@ export const StepTwoPlanner: React.FC<StepTwoPlannerProps> = ({
             </button>
           </div>
 
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <div>
+              <label className="block text-[10px] font-extrabold text-amber-950 mb-1">કારણ પસંદ કરો</label>
+              <select
+                value={eventCategory}
+                onChange={(e) => {
+                  const next = e.target.value as SpecialEventType;
+                  setEventCategory(next);
+                  if (!trainingNote.trim()) setTrainingNote("");
+                }}
+                className="w-full bg-white border border-amber-300 rounded-xl px-3 py-2 text-xs font-bold text-slate-900"
+              >
+                {(Object.keys(EVENT_CATEGORY_LABELS) as SpecialEventType[]).map((k) => (
+                  <option key={k} value={k}>
+                    {EVENT_CATEGORY_LABELS[k]}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-[10px] font-extrabold text-amber-950 mb-1">શરૂઆતની તારીખ</label>
+              <input
+                type="date"
+                value={meta.date}
+                onChange={(e) => handleMetaChange("date", e.target.value)}
+                className="w-full bg-white border border-amber-300 rounded-xl px-3 py-2 text-xs font-bold text-slate-900"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] font-extrabold text-amber-950 mb-1">અંતિમ તારીખ (વૈકલ્પિક)</label>
+              <input
+                type="date"
+                value={eventEndDate}
+                min={meta.date}
+                onChange={(e) => setEventEndDate(e.target.value)}
+                className="w-full bg-white border border-amber-300 rounded-xl px-3 py-2 text-xs font-bold text-slate-900"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <label className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer ${
+              eventMode === "note_on_next_day"
+                ? "bg-white border-amber-600 text-amber-950 shadow-sm"
+                : "bg-amber-100/50 border-amber-200 text-amber-900"
+            }`}>
+              <input
+                type="radio"
+                name="eventMode"
+                checked={eventMode === "note_on_next_day"}
+                onChange={() => setEventMode("note_on_next_day")}
+              />
+              આગળના દિવસની ઉપર નાની નોંધ (ભલામણ)
+            </label>
+            <label className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer ${
+              eventMode === "dedicated_page"
+                ? "bg-white border-amber-600 text-amber-950 shadow-sm"
+                : "bg-amber-100/50 border-amber-200 text-amber-900"
+            }`}>
+              <input
+                type="radio"
+                name="eventMode"
+                checked={eventMode === "dedicated_page"}
+                onChange={() => setEventMode("dedicated_page")}
+              />
+              મોટા અક્ષરે અલગ નોંધ પેજ બનાવો
+            </label>
+          </div>
+
           <div className="flex flex-col sm:flex-row gap-2.5">
             <input
               type="text"
               value={trainingNote}
               onChange={(e) => setTrainingNote(e.target.value)}
-              placeholder="તાલીમનું નામ / સ્થળ લખો (દા.ત. BRC તાલીમ, FLN વર્કશોપ)..."
+              placeholder={`વિગત લખો (દા.ત. XYZ તાલીમ, દ્વિતીય પરીક્ષા, ${EVENT_CATEGORY_LABELS[eventCategory]})...`}
               className="flex-1 bg-white border border-amber-300 rounded-xl px-3.5 py-2.5 text-sm font-semibold text-slate-900 focus:outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-200"
             />
             <button
@@ -189,7 +301,7 @@ export const StepTwoPlanner: React.FC<StepTwoPlannerProps> = ({
               className="px-5 py-2.5 bg-amber-600 hover:bg-amber-700 text-white font-black rounded-xl text-xs sm:text-sm shadow transition flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
             >
               <ArrowRightCircle className="w-4 h-4 shrink-0" />
-              તાલીમ સેવ કરો &amp; આગળ ખસેડો
+              સેવ કરો &amp; આગળ ખસેડો
             </button>
           </div>
         </div>
