@@ -75,7 +75,8 @@ jobs:
               versionCode: code,
               buildDate: new Date().toISOString(),
               releaseNotes: notes,
-              apkUrl: repo ? `https://github.com/${repo}/releases/download/${tag}/DailyLessonPlanner-latest.apk` : ""
+              apkUrl: repo ? `https://github.com/${repo}/releases/latest/download/DailyLessonPlanner-latest.apk` : "",
+              versionJsonUrl: repo ? `https://github.com/${repo}/releases/latest/download/version.json` : ""
             };
             fs.writeFileSync("public/version.json", JSON.stringify(payload, null, 2));
             console.log("Generated public/version.json:", payload);
@@ -186,14 +187,17 @@ jobs:
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           name: Daily Lesson Planner v${{ steps.version.outputs.name }}
-          make_latest: true
+          draft: false
+          prerelease: false
+          make_latest: "true"
           generate_release_notes: true
           body: |
             Automated build for **દૈનિક આયોજન પોથી** (`v${{ steps.version.outputs.name }}`).
 
-            - Download **`DailyLessonPlanner-latest.apk`** to install/update on Android.
-            - Includes `version.json` for automatic in-app update checking.
+            ### Fixed Always-Latest Links
+            - **Latest APK:** https://github.com/${{ github.repository }}/releases/latest/download/DailyLessonPlanner-latest.apk
+            - **Update Checker JSON:** https://github.com/${{ github.repository }}/releases/latest/download/version.json
           files: |
-            release-assets/DailyLessonPlanner-v${{ steps.version.outputs.name }}.apk
             release-assets/DailyLessonPlanner-latest.apk
             release-assets/version.json
+            release-assets/DailyLessonPlanner-v${{ steps.version.outputs.name }}.apk

@@ -122,6 +122,71 @@ public class AppUpdaterPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void fetchText(PluginCall call) {
+        final String rawUrl = call.getString("url", "");
+        if (rawUrl == null || rawUrl.trim().isEmpty()) {
+            call.reject("Missing URL");
+            return;
+        }
+        new Thread(() -> {
+            HttpURLConnection conn = null;
+            InputStream in = null;
+            try {
+                String currentUrl = rawUrl.trim();
+                int redirects = 0;
+                while (redirects < 8) {
+                    URL url = new URL(currentUrl);
+                    conn = (HttpURLConnection) url.openConnection();
+                    conn.setInstanceFollowRedirects(false);
+                    conn.setConnectTimeout(15000);
+                    conn.setReadTimeout(15000);
+                    conn.setUseCaches(false);
+                    conn.setRequestProperty("Cache-Control", "no-cache");
+                    conn.setRequestProperty("User-Agent", "DailyLessonPlanner-Android-Updater");
+                    conn.connect();
+
+                    int code = conn.getResponseCode();
+                    if (code == HttpURLConnection.HTTP_MOVED_TEMP
+                        || code == HttpURLConnection.HTTP_MOVED_PERM
+                        || code == HttpURLConnection.HTTP_SEE_OTHER
+                        || code == 307
+                        || code == 308) {
+                        String location = conn.getHeaderField("Location");
+                        conn.disconnect();
+                        if (location == null || location.isEmpty()) {
+                            throw new Exception("Redirect without Location header");
+                        }
+                        URL base = new URL(currentUrl);
+                        currentUrl = new URL(base, location).toString();
+                        redirects++;
+                        continue;
+                    }
+                    if (code < 200 || code >= 300) {
+                        throw new Exception("HTTP " + code);
+                    }
+                    break;
+                }
+
+                in = new BufferedInputStream(conn.getInputStream());
+                java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                    baos.write(buf, 0, n);
+                }
+                JSObject ret = new JSObject();
+                ret.put("text", baos.toString("UTF-8"));
+                call.resolve(ret);
+            } catch (Exception e) {
+                call.reject(e.getMessage() != null ? e.getMessage() : "Fetch failed");
+            } finally {
+                try { if (in != null) in.close(); } catch (Exception ignored) {}
+                if (conn != null) conn.disconnect();
+            }
+        }).start();
+    }
+
+    @PluginMethod
     public void cancelDownload(PluginCall call) {
         cancelRequested.set(true);
         JSObject ret = new JSObject();

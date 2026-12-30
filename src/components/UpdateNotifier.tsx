@@ -43,6 +43,7 @@ interface NativeUpdaterPlugin {
   installApk(): Promise<{ status: "installer_launched" | "permission_required" | "missing" }>;
   clearDownloadedApk(): Promise<{ cleared: boolean }>;
   cancelDownload(): Promise<{ cancelled: boolean }>;
+  fetchText?(opts: { url: string }): Promise<{ text: string }>;
   addListener(
     eventName: "downloadProgress",
     listenerFunc: (data: { percent: number; receivedBytes: number; totalBytes: number }) => void
@@ -52,6 +53,12 @@ interface NativeUpdaterPlugin {
 const FALLBACK_VERSION = import.meta.env.VITE_APP_VERSION || "1.0.0";
 const FALLBACK_VERSION_CODE = Number(import.meta.env.VITE_APP_VERSION_CODE || "1");
 const GITHUB_REPO = (import.meta.env.VITE_GITHUB_REPO || "").trim();
+const FIXED_LATEST_VERSION_URL = GITHUB_REPO
+  ? `https://github.com/${GITHUB_REPO}/releases/latest/download/version.json`
+  : "";
+const FIXED_LATEST_APK_URL = GITHUB_REPO
+  ? `https://github.com/${GITHUB_REPO}/releases/latest/download/DailyLessonPlanner-latest.apk`
+  : "";
 
 function compareSemver(a: string, b: string): number {
   const pa = a.replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
@@ -211,8 +218,59 @@ export const UpdateNotifier: React.FC = () => {
       }
     }
 
-    // 2. Check GitHub Releases latest API for Android APK updates
-    if (GITHUB_REPO) {
+    // 2. Check ONE fixed GitHub Latest Release URL (no API rate limit; always points to newest APK)
+    if (FIXED_LATEST_VERSION_URL) {
+      let data: { version?: string; versionCode?: number; releaseNotes?: string; apkUrl?: string } | null = null;
+
+      // On native Android APK, use Java HttpURLConnection (zero CORS, handles redirects cleanly)
+      if (updater && typeof updater.fetchText === "function") {
+        try {
+          const res = await updater.fetchText({
+            url: `${FIXED_LATEST_VERSION_URL}?t=${Date.now()}`,
+          });
+          if (res?.text) {
+            data = JSON.parse(res.text);
+          }
+        } catch {
+          // fall back to GitHub API below
+        }
+      }
+
+      if (data) {
+        const remoteVersion = String(data.version || "").replace(/^v/i, "");
+        const remoteCode = Number(data.versionCode || 0);
+        if (isVersionNewer(remoteVersion, remoteCode, curVer, curCode)) {
+          const downloadUrl = data.apkUrl || FIXED_LATEST_APK_URL;
+          setUpdate({
+            version: remoteVersion,
+            versionCode: remoteCode,
+            notes: data.releaseNotes || "",
+            downloadUrl,
+            isApkUpdate: true,
+          });
+          if (updater) {
+            const dl = await updater.getDownloadedUpdate();
+            if (dl.exists && dl.version === remoteVersion) {
+              setDownloadedSize(dl.sizeBytes || 0);
+              setStatus("downloaded");
+              setPercent(100);
+              setDismissed(false);
+              return;
+            }
+          }
+          setStatus((prev) => (prev === "downloading" ? prev : "available"));
+          setDismissed(false);
+          return;
+        }
+        setStatus((prev) => (prev === "downloaded" || prev === "downloading" ? prev : "latest"));
+        if (manualCheck) {
+          setShowLatestToast(true);
+          setTimeout(() => setShowLatestToast(false), 4000);
+        }
+        return;
+      }
+
+      // Fallback: GitHub Releases latest API (works with CORS on Web/PWA too)
       try {
         const res = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`, {
           headers: { Accept: "application/vnd.github+json" },
@@ -227,8 +285,11 @@ export const UpdateNotifier: React.FC = () => {
           if (isVersionNewer(tag, remoteCode, curVer, curCode)) {
             const assets: Array<{ name: string; browser_download_url: string; size?: number }> =
               Array.isArray(release.assets) ? release.assets : [];
-            const apkAsset = assets.find((a) => a.name.toLowerCase().endsWith(".apk")) || null;
-            const downloadUrl = apkAsset?.browser_download_url || release.html_url || "";
+            const apkAsset =
+              assets.find((a) => a.name === "DailyLessonPlanner-latest.apk") ||
+              assets.find((a) => a.name.toLowerCase().endsWith(".apk")) ||
+              null;
+            const downloadUrl = FIXED_LATEST_APK_URL || apkAsset?.browser_download_url || release.html_url || "";
 
             setUpdate((prev) => ({
               version: tag,
