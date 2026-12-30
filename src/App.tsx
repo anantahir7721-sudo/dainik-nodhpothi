@@ -547,7 +547,14 @@ export default function App() {
 
       if (!active) return;
       setIsAdmin(adminFlag);
-      if (loginIntent === "admin") {
+      let storedIntent: string | null = null;
+      try {
+        storedIntent = sessionStorage.getItem("lp_login_intent");
+      } catch {
+        // ignore
+      }
+      const effectiveIntent = storedIntent === "admin" ? "admin" : loginIntent;
+      if (effectiveIntent === "admin") {
         if (adminFlag) {
           setShowAdminPanel(true);
         } else {
@@ -1432,8 +1439,16 @@ export default function App() {
             <div className="min-w-0">
               <span className="text-[11px] sm:text-xs uppercase tracking-wider text-indigo-200 font-bold block mb-0.5 truncate">શિક્ષક શૈક્ષણિક સહાયક • {meta.teacherName || firebaseUser.displayName || "ગુજરાત શિક્ષક મિત્ર"}</span>
               <h1 className="text-xl sm:text-2xl md:text-3xl font-extrabold tracking-tight font-display mb-0.5">દૈનિક આયોજન પોથી</h1>
-              <p className="text-[11px] sm:text-xs md:text-sm text-indigo-100/90 font-medium font-sans truncate">
-                {firebaseUser.email} • v{import.meta.env.VITE_APP_VERSION || "1.0.0"}
+              <p className="text-[11px] sm:text-xs md:text-sm text-indigo-100/90 font-medium font-sans truncate flex items-center gap-2 flex-wrap">
+                <span className="truncate">{firebaseUser.email}</span>
+                <button
+                  type="button"
+                  onClick={() => window.dispatchEvent(new CustomEvent("app:check-update"))}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/15 hover:bg-white/25 text-amber-200 text-[10px] sm:text-[11px] font-bold cursor-pointer transition shrink-0"
+                  title="અપડેટ તપાસો"
+                >
+                  v{import.meta.env.VITE_APP_VERSION || "1.0.0"} • અપડેટ તપાસો
+                </button>
               </p>
             </div>
           </div>

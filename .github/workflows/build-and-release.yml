@@ -93,6 +93,9 @@ jobs:
         run: npm run build
 
       - name: Prepare Capacitor Android project
+        env:
+          VER_CODE: ${{ steps.version.outputs.code }}
+          VER_NAME: ${{ steps.version.outputs.name }}
         run: |
           npm install --no-save --no-audit --no-fund --legacy-peer-deps \
             @capacitor/core@6.2.0 @capacitor/cli@6.2.0 @capacitor/android@6.2.0
@@ -102,22 +105,19 @@ jobs:
           fi
 
           npx cap sync android
-
-          VER_CODE="${{ steps.version.outputs.code }}" VER_NAME="${{ steps.version.outputs.name }}" node -e '
-            const fs = require("fs");
-            const gradlePath = "android/app/build.gradle";
-            if (fs.existsSync(gradlePath)) {
-              let content = fs.readFileSync(gradlePath, "utf8");
-              content = content.replace(/versionCode\s+\d+/, "versionCode " + process.env.VER_CODE);
-              content = content.replace(/versionName\s+"[^"]+"/, "versionName \"" + process.env.VER_NAME + "\"");
-              fs.writeFileSync(gradlePath, content);
-              console.log("Updated android/app/build.gradle version to", process.env.VER_NAME, "code", process.env.VER_CODE);
-            }
-          '
+          node scripts/patch-android-updater.mjs
 
           echo "sdk.dir=${ANDROID_HOME}" > android/local.properties
           chmod +x android/gradlew
         shell: bash
+
+      - name: Cache stable debug keystore (fallback when release secrets unset)
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: android-stable-debug-keystore-${{ github.repository_id }}-v1
+          restore-keys: |
+            android-stable-debug-keystore-${{ github.repository_id }}-
 
       - name: Build Android APK
         id: apk
@@ -130,7 +130,7 @@ jobs:
           mkdir -p release-assets
 
           if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
-            echo "Building signed release APK..."
+            echo "Building signed release APK with permanent keystore..."
             echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/release.keystore
             (
               cd android && ./gradlew assembleRelease --no-daemon \
@@ -141,9 +141,25 @@ jobs:
             )
             APK_PATH=$(find android/app/build/outputs/apk/release -name "*.apk" | head -n 1)
           else
-            echo "No signing keystore secret configured; building debug APK..."
+            echo "WARNING: Release keystore secrets not set. Using cached debug.keystore so consecutive updates stay compatible."
+            mkdir -p ~/.android
+            if [ ! -f ~/.android/debug.keystore ]; then
+              echo "Generating initial stable debug.keystore..."
+              keytool -genkey -v -keystore ~/.android/debug.keystore \
+                -storepass android -alias androiddebugkey -keypass android \
+                -keyalg RSA -keysize 2048 -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
             (cd android && ./gradlew assembleDebug --no-daemon)
             APK_PATH=$(find android/app/build/outputs/apk/debug -name "*.apk" | head -n 1)
+            {
+              echo "### APK Signing Notice"
+              echo "Built using the cached debug keystore. For **permanent lifetime in-place updates** (even after >7 days without pushes), add these 4 GitHub Repository Secrets:"
+              echo "- \`ANDROID_KEYSTORE_BASE64\`"
+              echo "- \`KEYSTORE_PASSWORD\`"
+              echo "- \`KEY_ALIAS\`"
+              echo "- \`KEY_PASSWORD\`"
+            } >> "$GITHUB_STEP_SUMMARY"
           fi
 
           if [ -z "$APK_PATH" ] || [ ! -f "$APK_PATH" ]; then

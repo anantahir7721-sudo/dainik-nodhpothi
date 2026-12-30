@@ -12,7 +12,7 @@ import {
   LogOut,
 } from 'lucide-react';
 import { motion } from 'motion/react';
-import { signInWithPopup, signOut } from 'firebase/auth';
+import { signInWithPopup, signInWithRedirect, getRedirectResult, signOut } from 'firebase/auth';
 import { auth, googleProvider } from '../firebase';
 import { SUBJECT_PRICE_INR, DEMO_DAYS } from '../utils/accessControl';
 
@@ -32,25 +32,84 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
   const [activeTab, setActiveTab] = useState<'teacher' | 'admin'>('teacher');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [showRedirectFallback, setShowRedirectFallback] = useState(false);
+
+  // Pick up any redirect login result when returning from mobile browser auth
+  React.useEffect(() => {
+    let active = true;
+    getRedirectResult(auth)
+      .then((res) => {
+        if (!active || !res?.user) return;
+        const storedIntent = sessionStorage.getItem('lp_login_intent');
+        if (storedIntent === 'admin' || storedIntent === 'teacher') {
+          if (onModeSelected) onModeSelected(storedIntent);
+        }
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        const code = (err as { code?: string })?.code || '';
+        if (code) {
+          setErrorMsg(`લોગિન પૂર્ણ ન થયું (${code}). કૃપા કરીને Chrome બ્રાઉઝરમાં ફરી પ્રયત્ન કરો.`);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [onModeSelected]);
 
   const handleGoogleSignIn = async (mode: 'teacher' | 'admin') => {
     setErrorMsg(null);
-    if (onClearNotice) onClearNotice();
-    if (onModeSelected) onModeSelected(mode);
+    setShowRedirectFallback(false);
+    // Save intent synchronously WITHOUT triggering a React re-render before popup opens
+    try {
+      sessionStorage.setItem('lp_login_intent', mode);
+    } catch {
+      // ignore storage errors
+    }
     setLoading(true);
     try {
       await signInWithPopup(auth, googleProvider);
+      if (onClearNotice) onClearNotice();
+      if (onModeSelected) onModeSelected(mode);
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code || '';
       if (code === 'auth/popup-closed-by-user') {
         setErrorMsg('Google લોગિન વિન્ડો બંધ થઈ ગઈ. કૃપા કરીને ફરી પ્રયત્ન કરો.');
-      } else if (code === 'auth/popup-blocked') {
-        setErrorMsg('બ્રાઉઝરે લોગિન પોપઅપ બ્લોક કર્યું છે. કૃપા કરીને પોપઅપ મંજૂર કરો.');
+      } else if (
+        code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment'
+      ) {
+        setShowRedirectFallback(true);
+        setErrorMsg('આ બ્રાઉઝરે પોપઅપ બ્લોક કર્યું છે. નીચેના "બીજી રીતથી લોગિન કરો" બટન પર ક્લિક કરો.');
+      } else if (code === 'auth/unauthorized-domain') {
+        setErrorMsg(
+          'આ વેબસાઇટ ડોમેન Firebase માં મંજૂર નથી. Firebase Console → Authentication → Settings → Authorized domains માં ડોમેન ઉમેરો.'
+        );
       } else {
-        setErrorMsg('Google લોગિન કરવામાં સમસ્યા આવી. કૃપા કરીને થોડી વાર પછી ફરી પ્રયત્ન કરો.');
+        setShowRedirectFallback(true);
+        setErrorMsg(
+          'Google લોગિન પોપઅપમાં સમસ્યા આવી ("invalid action" જેવી ભૂલ હોય તો Chrome ના સાદા ટેબમાં ખોલો અથવા નીચેનું Redirect બટન વાપરો).'
+        );
       }
       console.error('Google Sign-In failed:', err);
     } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleRedirectFallback = async (mode: 'teacher' | 'admin') => {
+    setErrorMsg(null);
+    try {
+      sessionStorage.setItem('lp_login_intent', mode);
+    } catch {
+      // ignore
+    }
+    setLoading(true);
+    try {
+      await signInWithRedirect(auth, googleProvider);
+    } catch (err) {
+      console.error('Redirect Sign-In failed:', err);
+      setErrorMsg('Redirect લોગિન શરૂ કરવામાં સમસ્યા આવી. કૃપા કરીને Chrome માં ફરી પ્રયત્ન કરો.');
       setLoading(false);
     }
   };
@@ -59,6 +118,11 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
     setLoading(true);
     try {
       await signOut(auth);
+      try {
+        sessionStorage.removeItem('lp_login_intent');
+      } catch {
+        // ignore
+      }
       if (onClearNotice) onClearNotice();
     } catch (err) {
       console.error(err);
@@ -186,9 +250,21 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
           )}
 
           {errorMsg && (
-            <div className="mb-4 p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold flex items-start gap-2">
-              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-              <span>{errorMsg}</span>
+            <div className="mb-4 p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold space-y-2.5">
+              <div className="flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <span>{errorMsg}</span>
+              </div>
+              {showRedirectFallback && (
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => handleRedirectFallback(activeTab)}
+                  className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold cursor-pointer disabled:opacity-60"
+                >
+                  બીજી રીતથી લોગિન કરો (Redirect)
+                </button>
+              )}
             </div>
           )}
 
