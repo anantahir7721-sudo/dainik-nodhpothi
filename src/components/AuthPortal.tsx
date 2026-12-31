@@ -38,13 +38,38 @@ interface NativeAuthPlugin {
 
 function getNativeAuthPlugin(): NativeAuthPlugin | null {
   if (typeof window === 'undefined') return null;
-  const w = window as unknown as {
-    Capacitor?: { isNativePlatform?: () => boolean; Plugins?: { AppUpdater?: NativeAuthPlugin } };
-  };
-  if (w.Capacitor?.isNativePlatform?.() && w.Capacitor.Plugins?.AppUpdater?.openExternalUrl) {
-    return w.Capacitor.Plugins.AppUpdater;
+  try {
+    const w = window as unknown as {
+      Capacitor?: { isNativePlatform?: () => boolean; Plugins?: { AppUpdater?: NativeAuthPlugin } };
+    };
+    const isNative =
+      typeof w.Capacitor?.isNativePlatform === 'function' && w.Capacitor.isNativePlatform();
+    const plugin = w.Capacitor?.Plugins?.AppUpdater;
+    if (isNative && plugin && typeof plugin.openExternalUrl === 'function') {
+      return plugin;
+    }
+  } catch {
+    // ignore bridge access errors
   }
   return null;
+}
+
+function safeCallPluginMethod<T>(fn: (() => unknown) | undefined): Promise<T | undefined> {
+  if (typeof fn !== 'function') return Promise.resolve(undefined);
+  try {
+    return Promise.resolve(fn() as T | Promise<T>);
+  } catch (err) {
+    return Promise.reject(err);
+  }
+}
+
+function safeRemoveHandle(handle: { remove?: () => unknown } | null): void {
+  if (!handle || typeof handle.remove !== 'function') return;
+  try {
+    Promise.resolve(handle.remove()).catch(() => {});
+  } catch {
+    // ignore listener cleanup errors
+  }
 }
 
 function generateStateToken(): string {
@@ -130,28 +155,38 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
   React.useEffect(() => {
     let active = true;
     const nativePlugin = getNativeAuthPlugin();
-    let handle: { remove: () => Promise<void> } | null = null;
+    let handle: { remove?: () => unknown } | null = null;
 
     if (nativePlugin) {
-      nativePlugin
-        .getLaunchAuthUrl?.()
-        .then((res) => {
-          if (active && res?.url) {
-            handleNativeAuthUrl(res.url);
-          }
-        })
-        .catch(() => {});
+      if (typeof nativePlugin.getLaunchAuthUrl === 'function') {
+        safeCallPluginMethod<{ url?: string }>(() => nativePlugin.getLaunchAuthUrl?.())
+          .then((res) => {
+            if (active && res?.url) {
+              handleNativeAuthUrl(res.url);
+            }
+          })
+          .catch(() => {});
+      }
 
-      nativePlugin
-        .addListener?.('nativeAuthCallback', (data) => {
-          if (active && data?.url) {
-            handleNativeAuthUrl(data.url);
-          }
-        })
-        .then((h) => {
-          handle = h;
-        })
-        .catch(() => {});
+      if (typeof nativePlugin.addListener === 'function') {
+        safeCallPluginMethod<{ remove?: () => unknown }>(() =>
+          nativePlugin.addListener?.('nativeAuthCallback', (data) => {
+            if (active && data?.url) {
+              handleNativeAuthUrl(data.url);
+            }
+          })
+        )
+          .then((h) => {
+            if (h && typeof h === 'object' && typeof h.remove === 'function') {
+              if (!active) {
+                safeRemoveHandle(h);
+              } else {
+                handle = h;
+              }
+            }
+          })
+          .catch(() => {});
+      }
     } else {
       getRedirectResult(auth)
         .then((res) => {
@@ -172,7 +207,7 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
 
     return () => {
       active = false;
-      if (handle) handle.remove().catch(() => {});
+      safeRemoveHandle(handle);
     };
   }, [handleNativeAuthUrl, onModeSelected]);
 
@@ -187,7 +222,7 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
 
     // Native Android APK: open real Chrome auth bridge so Firebase never shows "invalid action"
     const nativePlugin = getNativeAuthPlugin();
-    if (nativePlugin?.openExternalUrl) {
+    if (nativePlugin && typeof nativePlugin.openExternalUrl === 'function') {
       const state = generateStateToken();
       try {
         localStorage.setItem('lp_native_auth_state', state);
@@ -199,7 +234,7 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
       )}&state=${encodeURIComponent(state)}`;
       setLoading(true);
       try {
-        await nativePlugin.openExternalUrl({ url: bridgeUrl });
+        await safeCallPluginMethod(() => nativePlugin.openExternalUrl?.({ url: bridgeUrl }));
       } catch {
         setErrorMsg('બ્રાઉઝર ખોલવામાં સમસ્યા આવી. કૃપા કરીને ફરી પ્રયત્ન કરો.');
       } finally {

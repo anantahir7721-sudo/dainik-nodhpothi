@@ -80,30 +80,47 @@ function formatBytesMb(bytes: number): string {
 
 function getNativeUpdater(): NativeUpdaterPlugin | null {
   if (typeof window === "undefined") return null;
-  const w = window as unknown as {
-    Capacitor?: {
-      isNativePlatform?: () => boolean;
-      Plugins?: { AppUpdater?: NativeUpdaterPlugin };
+  try {
+    const w = window as unknown as {
+      Capacitor?: {
+        isNativePlatform?: () => boolean;
+        Plugins?: { AppUpdater?: NativeUpdaterPlugin };
+      };
     };
-  };
-  if (
-    w.Capacitor &&
-    typeof w.Capacitor.isNativePlatform === "function" &&
-    w.Capacitor.isNativePlatform() &&
-    w.Capacitor.Plugins?.AppUpdater
-  ) {
-    return w.Capacitor.Plugins.AppUpdater;
+    if (
+      w.Capacitor &&
+      typeof w.Capacitor.isNativePlatform === "function" &&
+      w.Capacitor.isNativePlatform() &&
+      w.Capacitor.Plugins?.AppUpdater
+    ) {
+      return w.Capacitor.Plugins.AppUpdater;
+    }
+  } catch {
+    // ignore bridge access errors
   }
   return null;
 }
 
 function isNativeCapacitor(): boolean {
   if (typeof window === "undefined") return false;
-  const w = window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } };
-  if (w.Capacitor && typeof w.Capacitor.isNativePlatform === "function") {
-    return w.Capacitor.isNativePlatform();
+  try {
+    const w = window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } };
+    if (w.Capacitor && typeof w.Capacitor.isNativePlatform === "function") {
+      return w.Capacitor.isNativePlatform();
+    }
+  } catch {
+    // ignore
   }
   return window.location.protocol === "capacitor:" || window.location.protocol === "ionic:";
+}
+
+function safeRemoveNativeListener(handle: { remove?: () => unknown } | null): void {
+  if (!handle || typeof handle.remove !== "function") return;
+  try {
+    Promise.resolve(handle.remove()).catch(() => {});
+  } catch {
+    // ignore cleanup error
+  }
 }
 
 function isVersionNewer(
@@ -330,20 +347,32 @@ export const UpdateNotifier: React.FC = () => {
 
   // Initial check + foreground resume check + manual trigger event + native progress listener
   useEffect(() => {
+    let active = true;
     checkUpdates(false);
 
     const updater = getNativeUpdater();
     if (updater && typeof updater.addListener === "function") {
-      updater
-        .addListener("downloadProgress", (data) => {
+      try {
+        const maybeHandle = updater.addListener("downloadProgress", (data) => {
+          if (!data || typeof data !== "object") return;
           setPercent(data.percent >= 0 ? data.percent : 0);
           setReceivedBytes(data.receivedBytes || 0);
           setTotalBytes(data.totalBytes || 0);
-        })
-        .then((handle) => {
-          listenerRef.current = handle;
-        })
-        .catch(() => {});
+        });
+        Promise.resolve(maybeHandle)
+          .then((handle) => {
+            if (handle && typeof handle === "object" && typeof handle.remove === "function") {
+              if (!active) {
+                safeRemoveNativeListener(handle);
+              } else {
+                listenerRef.current = handle;
+              }
+            }
+          })
+          .catch(() => {});
+      } catch {
+        // ignore unsupported native progress listener
+      }
     }
 
     const handleVisibility = () => {
@@ -366,12 +395,12 @@ export const UpdateNotifier: React.FC = () => {
     window.addEventListener("app:check-update", handleManualCheck);
 
     return () => {
+      active = false;
       document.removeEventListener("visibilitychange", handleVisibility);
       window.removeEventListener("app:sw-update-ready", handleSwUpdate);
       window.removeEventListener("app:check-update", handleManualCheck);
-      if (listenerRef.current) {
-        listenerRef.current.remove().catch(() => {});
-      }
+      safeRemoveNativeListener(listenerRef.current);
+      listenerRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
