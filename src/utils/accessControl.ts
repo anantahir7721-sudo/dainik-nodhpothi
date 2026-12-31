@@ -121,7 +121,7 @@ export function computeAccessState(
   if (profile.demoUsed) {
     if (profile.demoActivatedAt && typeof profile.demoActivatedAt.toMillis === 'function') {
       demoExpiresAtMs = profile.demoActivatedAt.toMillis() + DEMO_DAYS * 24 * 60 * 60 * 1000;
-    } else if (profile.demoEndDate) {
+    } else if (typeof profile.demoEndDate === 'string' && profile.demoEndDate) {
       const parts = profile.demoEndDate.split('-').map(Number);
       if (parts.length === 3) {
         demoExpiresAtMs = new Date(parts[0], parts[1] - 1, parts[2], 23, 59, 59, 999).getTime();

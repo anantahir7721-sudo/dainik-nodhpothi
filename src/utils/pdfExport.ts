@@ -3,7 +3,9 @@ import html2canvas from "html2canvas";
 import { SavedLessonPlan, SpecialDayEvent } from "../types";
 import {
   EVENT_CATEGORY_LABELS,
+  asStr,
   resolveSpecialEventForDisplay,
+  sanitizeStringArray,
 } from "./trainingShift";
 
 // Helper to format Date for screen (e.g. 03/06/2026)
@@ -16,8 +18,8 @@ export function formatDateGujarati(dateStr: string): string {
   return dateStr;
 }
 
-function escapeHtml(raw: string): string {
-  return String(raw || "")
+function escapeHtml(raw: unknown): string {
+  return asStr(raw)
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
@@ -88,13 +90,21 @@ export function formatEventDateHeader(event: SpecialDayEvent): string {
 
 // Generates a fully self-contained offline-capable beautiful HTML report with vector tables & CSS
 export function generateHtmlVectorContent(plans: SavedLessonPlan[], titleText: string): string {
+  const safePlans = Array.isArray(plans)
+    ? plans.filter((p): p is SavedLessonPlan => !!p && typeof p === "object")
+    : [];
+
   const planRowsToHtml = (plan: SavedLessonPlan, idx: number) => {
+    const safeDate = asStr(plan.date);
+    const safeMeta = plan.meta && typeof plan.meta === "object" ? plan.meta : { date: safeDate, dayOfWeek: "", teacherName: "", schoolName: "" };
+    const safeRows = Array.isArray(plan.rows) ? plan.rows : [];
+    const safeNotes = sanitizeStringArray(plan.previousSkipNotes) || [];
     const specialEvent = resolveSpecialEventForDisplay(plan);
-    const hasNotes = !!(plan.previousSkipNotes && plan.previousSkipNotes.length > 0);
+    const hasNotes = safeNotes.length > 0;
     const dateRangeDisplay =
       specialEvent && specialEvent.endDate && specialEvent.endDate !== specialEvent.startDate
         ? `${formatDateGujarati(specialEvent.startDate)} થી ${formatDateGujarati(specialEvent.endDate)}`
-        : formatDateGujarati(plan.date);
+        : formatDateGujarati(safeDate);
 
     const bodyHtml = specialEvent
       ? (() => {
@@ -136,43 +146,51 @@ export function generateHtmlVectorContent(plans: SavedLessonPlan[], titleText: s
                 </tr>
               </thead>
               <tbody>
-                ${plan.rows.map((row, rIdx) => {
+                ${safeRows.map((rawRow, rIdx) => {
+                  const row = rawRow && typeof rawRow === "object" ? rawRow : { periodNo: rIdx + 1, standard: "", subject: "", chapter: "", topic: "", learningOutcome: "", teachingAid: "", homework: "" };
                   const bg = rIdx % 2 === 0 ? "#ffffff" : "#f8fafc";
-                  const hasContent = !!(row.subject || row.chapter || row.topic);
+                  const subj = asStr(row.subject);
+                  const chap = asStr(row.chapter);
+                  const top = asStr(row.topic);
+                  const std = asStr(row.standard);
+                  const lo = asStr(row.learningOutcome);
+                  const aid = asStr(row.teachingAid);
+                  const hw = asStr(row.homework);
+                  const hasContent = !!(subj || chap || top);
                   const rowHeight = hasNotes ? "84px" : "90px";
                   return `
                     <tr style="background-color: ${bg}; border-bottom: 1px solid #e2e8f0; font-size: 11px; color: #1e293b; height: ${rowHeight};">
-                      <td style="padding: 9px 4px; text-align: center; font-weight: bold; background-color: #eef2ff; border-right: 1px solid #1e1b4b; color: #1e1b4b; vertical-align: top;">${row.periodNo}</td>
+                      <td style="padding: 9px 4px; text-align: center; font-weight: bold; background-color: #eef2ff; border-right: 1px solid #1e1b4b; color: #1e1b4b; vertical-align: top;">${escapeHtml(row.periodNo ?? rIdx + 1)}</td>
                       <td style="padding: 9px 4px; text-align: center; font-weight: bold; border-right: 1px solid #1e1b4b; color: #0f172a; vertical-align: top;">
                         ${hasContent ? `
                           <div style="display: flex; flex-direction: column; align-items: center; gap: 2px; width: 100%; box-sizing: border-box;">
-                            ${row.standard ? `<div style="font-size: 11px; font-weight: 800; color: #4338ca; line-height: 1.2;">ધોરણ ${escapeHtml(row.standard)}</div>` : ''}
-                            <div style="font-size: 11.5px; font-weight: 800; color: #111827; line-height: 1.2;">${escapeHtml(row.subject)}</div>
+                            ${std ? `<div style="font-size: 11px; font-weight: 800; color: #4338ca; line-height: 1.2;">ધોરણ ${escapeHtml(std)}</div>` : ''}
+                            <div style="font-size: 11.5px; font-weight: 800; color: #111827; line-height: 1.2;">${escapeHtml(subj)}</div>
                           </div>
                         ` : '<span style="color: #cbd5e1; font-weight: normal;">—</span>'}
                       </td>
                       <td style="padding: 9px 6px; border-right: 1px solid #1e1b4b; font-weight: 600; line-height: 1.2; vertical-align: top;">
-                        ${row.chapter ? escapeHtml(row.chapter) : '<span style="color: #cbd5e1; font-weight: normal;">—</span>'}
+                        ${chap ? escapeHtml(chap) : '<span style="color: #cbd5e1; font-weight: normal;">—</span>'}
                       </td>
                       <td style="padding: 9px 6px; border-right: 1px solid #1e1b4b; line-height: 1.2; vertical-align: top;">
-                        ${row.topic ? `
-                          <div style="font-weight: bold; color: #020617; margin-bottom: 4px;">${escapeHtml(row.topic)}</div>
-                          ${row.learningOutcome ? `
+                        ${top ? `
+                          <div style="font-weight: bold; color: #020617; margin-bottom: 4px;">${escapeHtml(top)}</div>
+                          ${lo ? `
                             <div style="font-size: 9.5px; color: #047857; border-top: 1px dashed #cbd5e1; padding-top: 4px; margin-top: 5px; line-height: 1.3;">
-                              <strong style="font-weight: 800; color: #047857;">અધ્યયન નિષ્પત્તિ:</strong> ${escapeHtml(row.learningOutcome)}
+                              <strong style="font-weight: 800; color: #047857;">અધ્યયન નિષ્પત્તિ:</strong> ${escapeHtml(lo)}
                             </div>
                           ` : ''}
                         ` : '<span style="color: #cbd5e1; font-weight: normal;">—</span>'}
                       </td>
                       <td style="padding: 9px 4px; border-right: 1px solid #1e1b4b; font-weight: 500; vertical-align: top; text-align: center;">
-                        ${row.teachingAid ? `
+                        ${aid ? `
                           <div style="font-size: 11px; font-weight: bold; color: #b45309; line-height: 1.2;">
-                            ${escapeHtml(row.teachingAid)}
+                            ${escapeHtml(aid)}
                           </div>
                         ` : '<span style="color: #cbd5e1; font-weight: normal;">—</span>'}
                       </td>
                       <td style="padding: 9px 6px; background-color: #fffbeb; font-weight: 600; line-height: 1.2; vertical-align: top;">
-                        ${row.homework ? `<div style="color: #78350f;">${escapeHtml(row.homework)}</div>` : '<span style="color: #cbd5e1; font-weight: normal;">—</span>'}
+                        ${hw ? `<div style="color: #78350f;">${escapeHtml(hw)}</div>` : '<span style="color: #cbd5e1; font-weight: normal;">—</span>'}
                       </td>
                     </tr>
                   `;
@@ -191,26 +209,26 @@ export function generateHtmlVectorContent(plans: SavedLessonPlan[], titleText: s
             
             <div style="display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 14px; font-weight: bold; color: #334155; margin: 0 0 4px 0; line-height: 1.2;">
               <span style="font-size: 12px; font-weight: 800; color: #4338ca;">શાળા:</span>
-              <span>${escapeHtml(plan.meta.schoolName || "(શાળાનું નામ)")}</span>
+              <span>${escapeHtml(safeMeta.schoolName || "(શાળાનું નામ)")}</span>
             </div>
             
             <div style="display: flex; align-items: center; justify-content: center; gap: 4px; font-size: 12px; font-weight: bold; color: #64748b; margin: 0; line-height: 1.2;">
               <span>વિષય શિક્ષક:</span>
-              <span style="color: #3730a3; font-weight: 800;">${escapeHtml(plan.meta.teacherName || "(નામ)")}</span>
+              <span style="color: #3730a3; font-weight: 800;">${escapeHtml(safeMeta.teacherName || "(નામ)")}</span>
             </div>
           </div>
 
           <!-- Date / Day Bar -->
           <div style="display: grid; grid-template-columns: 1.3fr 0.7fr; background-color: #1e1b4b; color: white; font-weight: 600; padding: 8px 16px; border-radius: 8px; margin-bottom: ${hasNotes ? "8px" : "10px"}; font-size: 13px;">
             <div>તારીખ: <span style="color: #f59e0b; font-weight: bold;">${escapeHtml(dateRangeDisplay)}</span></div>
-            <div style="text-align: right;">વાર: <span style="color: #f59e0b; font-weight: bold;">${specialEvent && specialEvent.endDate && specialEvent.endDate !== specialEvent.startDate ? "ખાસ આયોજન" : escapeHtml(plan.meta.dayOfWeek || "—")}</span></div>
+            <div style="text-align: right;">વાર: <span style="color: #f59e0b; font-weight: bold;">${specialEvent && specialEvent.endDate && specialEvent.endDate !== specialEvent.startDate ? "ખાસ આયોજન" : escapeHtml(safeMeta.dayOfWeek || "—")}</span></div>
           </div>
 
           ${hasNotes ? `
             <!-- Compact top note for previous skipped day(s) -->
             <div style="background-color: #fffbeb; border: 1.5px solid #f59e0b; border-left: 5px solid #d97706; border-radius: 8px; padding: 6px 12px; margin-bottom: 8px; font-size: 11px; color: #78350f; font-weight: 800; line-height: 1.35;">
               <span style="color: #b45309; margin-right: 6px;">📌 અગાઉના દિવસની નોંધ:</span>
-              ${plan.previousSkipNotes!.map((n) => escapeHtml(n)).join("  |  ")}
+              ${safeNotes.map((n) => escapeHtml(n)).join("  |  ")}
             </div>
           ` : ""}
 
@@ -221,19 +239,19 @@ export function generateHtmlVectorContent(plans: SavedLessonPlan[], titleText: s
         <div style="position: absolute; bottom: 15mm; left: 15mm; right: 15mm;">
           <div style="display: flex; justify-content: space-between; align-items: center; border-top: 1px solid #e2e8f0; padding-top: 8px; margin-bottom: 20px; font-size: 10px; color: #94a3b8;">
             <span>* સંયુક્ત દૈનિક પાઠ આયોજન અહેવાલ (પત્રક પેજ ${idx + 1})</span>
-            <span>પત્રક આઈડી: LP-${escapeHtml(plan.date?.replace(/-/g, ""))}</span>
+            <span>પત્રક આઈડી: LP-${escapeHtml(safeDate.replace(/-/g, ""))}</span>
           </div>
 
           <div style="display: flex; justify-content: space-between; align-items: flex-end; padding: 0 10px;">
             <div style="text-align: center; width: 180px;">
               <div style="border-bottom: 1.5px solid #1e1b4b; width: 100%; margin-bottom: 6px;"></div>
               <p style="font-size: 11px; font-weight: bold; color: #1e293b; margin: 0 0 2px 0;">શિક્ષકની સહી</p>
-              <p style="font-size: 10px; color: #4338ca; font-weight: bold; margin: 0;">${escapeHtml(plan.meta.teacherName)}</p>
+              <p style="font-size: 10px; color: #4338ca; font-weight: bold; margin: 0;">${escapeHtml(safeMeta.teacherName)}</p>
             </div>
             <div style="text-align: center; width: 180px;">
               <div style="border-bottom: 1.5px solid #1e1b4b; width: 100%; margin-bottom: 6px;"></div>
               <p style="font-size: 11px; font-weight: bold; color: #1e293b; margin: 0 0 2px 0;">આચાર્યશ્રીની સહી</p>
-              <p style="font-size: 10px; color: #64748b; margin: 0;">${escapeHtml(plan.meta.schoolName || "સરકારી શાળા")}</p>
+              <p style="font-size: 10px; color: #64748b; margin: 0;">${escapeHtml(safeMeta.schoolName || "સરકારી શાળા")}</p>
             </div>
           </div>
         </div>
@@ -241,7 +259,7 @@ export function generateHtmlVectorContent(plans: SavedLessonPlan[], titleText: s
     `;
   };
 
-  const pagesHtml = plans.map((p, idx) => planRowsToHtml(p, idx)).join("");
+  const pagesHtml = safePlans.map((p, idx) => planRowsToHtml(p, idx)).join("");
 
   return `
     <!DOCTYPE html>
@@ -469,44 +487,54 @@ export function exportPlansToCsv(plans: SavedLessonPlan[], filename: string) {
 
   const csvRows: string[][] = [headers];
 
-  plans.forEach(plan => {
-    const notesStr = (plan.previousSkipNotes || []).join(" | ").replace(/"/g, '""');
+  const safePlans = Array.isArray(plans)
+    ? plans.filter((p): p is SavedLessonPlan => !!p && typeof p === "object")
+    : [];
+
+  const csvCell = (val: unknown) => `"${asStr(val).replace(/"/g, '""')}"`;
+
+  safePlans.forEach(plan => {
+    const safeNotes = sanitizeStringArray(plan.previousSkipNotes) || [];
+    const notesStr = safeNotes.join(" | ");
+    const safeDay = asStr(plan.meta?.dayOfWeek);
     const specialEvent = resolveSpecialEventForDisplay(plan);
 
     if (specialEvent) {
       const cat = EVENT_CATEGORY_LABELS[specialEvent.category] || "ખાસ નોંધ";
-      const dateDisp = formatEventDateHeader(specialEvent).replace(/"/g, '""');
+      const dateDisp = formatEventDateHeader(specialEvent);
       csvRows.push([
-        `"${dateDisp}"`,
-        `"${plan.meta.dayOfWeek || ""}"`,
-        `"-"`,
-        `""`,
-        `"${cat}"`,
-        `"${specialEvent.title.replace(/"/g, '""')}"`,
-        `"${dateDisp} — ${specialEvent.title.replace(/"/g, '""')}"`,
-        `""`,
-        `""`,
-        `""`,
-        `""`,
-        `"${notesStr}"`
+        csvCell(dateDisp),
+        csvCell(safeDay),
+        csvCell("-"),
+        csvCell(""),
+        csvCell(cat),
+        csvCell(specialEvent.title),
+        csvCell(`${dateDisp} — ${specialEvent.title}`),
+        csvCell(""),
+        csvCell(""),
+        csvCell(""),
+        csvCell(""),
+        csvCell(notesStr)
       ]);
       return;
     }
 
-    plan.rows.forEach((row, rIdx) => {
+    const safeRows = Array.isArray(plan.rows) ? plan.rows : [];
+    safeRows.forEach((rawRow, rIdx) => {
+      const row = rawRow && typeof rawRow === "object" ? rawRow : { periodNo: rIdx + 1, standard: "", subject: "", chapter: "", topic: "", learningOutcome: "", teachingAid: "", homework: "", teachingTime: "" };
       csvRows.push([
-        `"${plan.date}"`,
-        `"${plan.meta.dayOfWeek || ""}"`,
-        `"${row.periodNo}"`,
-        `"${row.standard || ""}"`,
-        `"${row.subject.replace(/"/g, '""')}"`,
-        `"${row.chapter.replace(/"/g, '""')}"`,
-        `"${row.topic.replace(/"/g, '""')}"`,
-        `"${(row.learningOutcome || "").replace(/"/g, '""')}"`,
-        `"${(row.teachingAid || "").replace(/"/g, '""')}"`,
-        `"${(row.homework || "").replace(/"/g, '""')}"`,
-        `"${(row.teachingTime || "").replace(/"/g, '""')}"`,
-        `"${rIdx === 0 ? notesStr : ""}"`
+        csvCell(plan.date),
+        csvCell(safeDay),
+        csvCell(row.periodNo ?? rIdx + 1),
+        csvCell(row.standard),
+        csvCell(row.subject),
+        csvCell(row.chapter),
+        csvCell(row.topic),
+        csvCell(row.learningOutcome),
+        csvCell(row.teachingAid),
+        csvCell(row.homework),
+        csvCell(row.teachingTime),
+        csvCell(rIdx === 0 ? notesStr : "")
       ]);
     });
   });

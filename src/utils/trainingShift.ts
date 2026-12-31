@@ -12,9 +12,112 @@ export const EVENT_CATEGORY_LABELS: Record<SpecialEventType, string> = {
   Other: "ખાસ નોંધ",
 };
 
+const VALID_EVENT_CATEGORIES = new Set<SpecialEventType>([
+  "Training",
+  "Exam",
+  "Duty",
+  "Holiday",
+  "CL",
+  "Event",
+  "Other",
+]);
+
+export function asStr(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (value === null || value === undefined) return "";
+  try {
+    return String(value);
+  } catch {
+    return "";
+  }
+}
+
+export function sanitizeStringArray(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const cleaned = value
+    .map((item) => asStr(item).trim())
+    .filter((item) => item.length > 0);
+  return cleaned.length > 0 ? cleaned : undefined;
+}
+
+export function sanitizeSpecialEvent(raw: unknown, fallbackDate: string): SpecialDayEvent | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const ev = raw as Record<string, unknown>;
+  const startDate = asStr(ev.startDate).trim() || fallbackDate;
+  const endDateRaw = asStr(ev.endDate).trim();
+  const catRaw = asStr(ev.category) as SpecialEventType;
+  const category: SpecialEventType = VALID_EVENT_CATEGORIES.has(catRaw) ? catRaw : "Other";
+  const title = asStr(ev.title).trim() || EVENT_CATEGORY_LABELS[category] || "ખાસ નોંધ";
+  return {
+    startDate,
+    ...(endDateRaw && endDateRaw >= startDate ? { endDate: endDateRaw } : {}),
+    category,
+    title,
+  };
+}
+
+export function sanitizeLessonPlanRow(raw: unknown, fallbackPeriod: number): LessonPlanRow {
+  const r = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  const pNo = Number(r.periodNo);
+  return {
+    periodNo: Number.isFinite(pNo) && pNo > 0 ? pNo : fallbackPeriod,
+    standard: asStr(r.standard),
+    subject: asStr(r.subject),
+    chapter: asStr(r.chapter),
+    topic: asStr(r.topic),
+    learningOutcome: asStr(r.learningOutcome),
+    teachingAid: asStr(r.teachingAid),
+    homework: asStr(r.homework),
+    teachingTime: asStr(r.teachingTime),
+    isManualMode: Boolean(r.isManualMode),
+  };
+}
+
+export function sanitizeLessonPlan(raw: unknown): SavedLessonPlan | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const p = raw as Record<string, unknown>;
+  const metaRaw = p.meta && typeof p.meta === "object" && !Array.isArray(p.meta) ? (p.meta as Record<string, unknown>) : {};
+  const date = asStr(p.date).trim() || asStr(metaRaw.date).trim();
+  if (!date) return null;
+
+  const dayOfWeek = asStr(metaRaw.dayOfWeek).trim() || getGujaratiDaySafe(date);
+  const rowsRaw = Array.isArray(p.rows) ? p.rows : [];
+  const rows =
+    rowsRaw.length > 0
+      ? rowsRaw.map((r, idx) => sanitizeLessonPlanRow(r, idx + 1))
+      : buildEmptyRows();
+
+  const previousSkipNotes = sanitizeStringArray(p.previousSkipNotes);
+  const specialEvent = sanitizeSpecialEvent(p.specialEvent, date);
+
+  return {
+    date,
+    meta: {
+      date,
+      dayOfWeek,
+      teacherName: asStr(metaRaw.teacherName),
+      schoolName: asStr(metaRaw.schoolName),
+    },
+    rows,
+    ...(previousSkipNotes ? { previousSkipNotes } : {}),
+    ...(specialEvent ? { specialEvent } : {}),
+  };
+}
+
+export function sanitizeSavedPlans(raw: unknown): SavedLessonPlan[] {
+  if (!Array.isArray(raw)) return [];
+  const out: SavedLessonPlan[] = [];
+  for (const item of raw) {
+    const clean = sanitizeLessonPlan(item);
+    if (clean) out.push(clean);
+  }
+  return out;
+}
+
 export function getGujaratiDaySafe(dateStr: string): string {
-  if (!dateStr) return "";
-  const parts = dateStr.split("-").map(Number);
+  const safe = asStr(dateStr).trim();
+  if (!safe) return "";
+  const parts = safe.split("-").map(Number);
   if (parts.length !== 3) return "";
   const d = new Date(parts[0], parts[1] - 1, parts[2]);
   if (isNaN(d.getTime())) return "";
@@ -119,9 +222,10 @@ export function groupConsecutiveSkipEntries(entries: SkipDayEntry[]): string[] {
 }
 
 export function isTrainingPlan(plan?: SavedLessonPlan | null): boolean {
-  if (!plan) return false;
+  if (!plan || typeof plan !== "object") return false;
   if (plan.specialEvent?.category === "Training") return true;
-  const subj = plan.rows?.[0]?.subject || "";
+  const rows = Array.isArray(plan.rows) ? plan.rows : [];
+  const subj = asStr(rows[0]?.subject);
   return subj.includes("તાલીમ") || subj.toLowerCase().includes("training");
 }
 
@@ -130,39 +234,42 @@ export function isTrainingPlan(plan?: SavedLessonPlan | null): boolean {
  * returning a clean SpecialDayEvent so print/PDF renders ONE big banner instead of 8 repeated rows.
  */
 export function resolveSpecialEventForDisplay(plan?: SavedLessonPlan | null): SpecialDayEvent | null {
-  if (!plan) return null;
-  if (plan.specialEvent) return plan.specialEvent;
+  if (!plan || typeof plan !== "object") return null;
+  if (plan.specialEvent && typeof plan.specialEvent === "object") {
+    return sanitizeSpecialEvent(plan.specialEvent, asStr(plan.date));
+  }
 
-  const firstSubj = (plan.rows?.[0]?.subject || "").trim();
+  const rows = Array.isArray(plan.rows) ? plan.rows : [];
+  const firstSubj = asStr(rows[0]?.subject).trim();
   if (!firstSubj) return null;
 
   const allSameNonTeaching =
-    plan.rows.length > 0 &&
-    plan.rows.every((r) => (r.subject || "").trim() === firstSubj);
+    rows.length > 0 &&
+    rows.every((r) => asStr(r?.subject).trim() === firstSubj);
 
   if (!allSameNonTeaching) return null;
 
   if (firstSubj.includes("તાલીમ") || firstSubj.toLowerCase().includes("training")) {
     const clean = firstSubj.replace(/^તાલીમ\s*\(Training\)\s*:?\s*/i, "").trim();
     return {
-      startDate: plan.date,
+      startDate: asStr(plan.date),
       category: "Training",
       title: clean || "તાલીમ (Training)",
     };
   }
   if (firstSubj.includes("સાપ્તાહિક રજા")) {
-    return { startDate: plan.date, category: "Holiday", title: "સાપ્તાહિક રજા (રવિવાર)" };
+    return { startDate: asStr(plan.date), category: "Holiday", title: "સાપ્તાહિક રજા (રવિવાર)" };
   }
   if (firstSubj.includes("જાહેર રજા")) {
     return {
-      startDate: plan.date,
+      startDate: asStr(plan.date),
       category: "Holiday",
       title: firstSubj.replace(/^જાહેર રજા\s*:?\s*/, "").trim() || "જાહેર રજા",
     };
   }
   if (firstSubj.includes("શિક્ષક રજા")) {
     return {
-      startDate: plan.date,
+      startDate: asStr(plan.date),
       category: "CL",
       title: firstSubj.replace(/^શિક્ષક રજા\s*:?\s*/, "").trim() || "CL",
     };
@@ -171,10 +278,11 @@ export function resolveSpecialEventForDisplay(plan?: SavedLessonPlan | null): Sp
 }
 
 export function isNonTeachingPlan(plan?: SavedLessonPlan | null): boolean {
-  if (!plan) return false;
-  if (plan.specialEvent) return true;
-  if (plan.meta?.dayOfWeek === "રવિવાર") return true;
-  const subj = plan.rows?.[0]?.subject || "";
+  if (!plan || typeof plan !== "object") return false;
+  if (plan.specialEvent && typeof plan.specialEvent === "object") return true;
+  if (asStr(plan.meta?.dayOfWeek) === "રવિવાર") return true;
+  const rows = Array.isArray(plan.rows) ? plan.rows : [];
+  const subj = asStr(rows[0]?.subject);
   return (
     subj.includes("સાપ્તાહિક રજા") ||
     subj.includes("જાહેર રજા") ||
@@ -184,28 +292,33 @@ export function isNonTeachingPlan(plan?: SavedLessonPlan | null): boolean {
   );
 }
 
-export function hasAnyTeachingContent(rows: LessonPlanRow[]): boolean {
-  return rows.some(
-    (r) =>
-      !!(
-        (r.subject &&
-          !r.subject.includes("સાપ્તાહિક રજા") &&
-          !r.subject.includes("જાહેર રજા") &&
-          !r.subject.includes("શિક્ષક રજા") &&
-          !r.subject.includes("તાલીમ") &&
-          !r.subject.toLowerCase().includes("training")) ||
-        r.chapter ||
-        r.topic
-      )
-  );
+export function hasAnyTeachingContent(rows: unknown): boolean {
+  if (!Array.isArray(rows)) return false;
+  return rows.some((r) => {
+    if (!r || typeof r !== "object") return false;
+    const row = r as Partial<LessonPlanRow>;
+    const subj = asStr(row.subject).trim();
+    const chap = asStr(row.chapter).trim();
+    const top = asStr(row.topic).trim();
+    return !!(
+      (subj &&
+        !subj.includes("સાપ્તાહિક રજા") &&
+        !subj.includes("જાહેર રજા") &&
+        !subj.includes("શિક્ષક રજા") &&
+        !subj.includes("તાલીમ") &&
+        !subj.toLowerCase().includes("training")) ||
+      chap ||
+      top
+    );
+  });
 }
 
 /** True when a SavedLessonPlan has real saved content (either teaching rows or a special event banner). */
 export function hasPrintableContent(plan?: SavedLessonPlan | null): boolean {
-  if (!plan) return false;
-  if (plan.specialEvent) return true;
+  if (!plan || typeof plan !== "object") return false;
+  if (plan.specialEvent && typeof plan.specialEvent === "object") return true;
   if (resolveSpecialEventForDisplay(plan)) return true;
-  return hasAnyTeachingContent(plan.rows || []);
+  return hasAnyTeachingContent(plan.rows);
 }
 
 export function buildEmptyRows(): LessonPlanRow[] {
@@ -303,7 +416,7 @@ export function markTrainingAndShiftPlans(params: {
   const noteAdded = formatSkipNoteRange(targetDate, cleanEnd, cleanTitle);
 
   const planMap = new Map<string, SavedLessonPlan>();
-  plans.forEach((p) =>
+  sanitizeSavedPlans(plans).forEach((p) =>
     planMap.set(p.date, {
       ...p,
       meta: { ...p.meta },
@@ -463,7 +576,12 @@ export function saveTrainingLeaveRecord(
   let existing: TeacherLeaveRecord[] = [];
   try {
     const raw = localStorage.getItem(storageKey);
-    if (raw) existing = JSON.parse(raw);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      existing = Array.isArray(parsed)
+        ? parsed.filter((l): l is TeacherLeaveRecord => !!l && typeof l === "object" && typeof l.date === "string")
+        : [];
+    }
   } catch {
     existing = [];
   }

@@ -62,6 +62,9 @@ import {
   isTrainingPlan,
   resolveSpecialEventForDisplay,
   EVENT_CATEGORY_LABELS,
+  asStr,
+  sanitizeSavedPlans,
+  sanitizeStringArray,
 } from "../utils/trainingShift";
 
 interface MonthlyPlannerModalProps {
@@ -105,11 +108,13 @@ export const MonthlyPlannerModal: React.FC<MonthlyPlannerModalProps> = ({
       const saved = localStorage.getItem("lp_master_timetable_v1");
       if (saved) {
         const parsed = JSON.parse(saved);
-        // If parsed has subjects, return it
-        const hasSubjects = Object.values(parsed).some((dayArr: any) => 
-          Array.isArray(dayArr) && dayArr.some((p: any) => p.type === "subject" && p.value)
-        );
-        if (hasSubjects) return parsed;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          // If parsed has subjects, return it
+          const hasSubjects = Object.values(parsed).some((dayArr: unknown) =>
+            Array.isArray(dayArr) && dayArr.some((p: unknown) => !!p && typeof p === "object" && (p as WeeklyPeriod).type === "subject" && (p as WeeklyPeriod).value)
+          );
+          if (hasSubjects) return parsed as WeeklyTimetable;
+        }
       }
     } catch (e) {
       console.error(e);
@@ -126,7 +131,11 @@ export const MonthlyPlannerModal: React.FC<MonthlyPlannerModalProps> = ({
   const [teacherLeaves, setTeacherLeaves] = useState<TeacherLeaveRecord[]>(() => {
     try {
       const saved = localStorage.getItem("lp_teacher_leaves_2026");
-      return saved ? JSON.parse(saved) : [];
+      if (!saved) return [];
+      const parsed = JSON.parse(saved);
+      return Array.isArray(parsed)
+        ? parsed.filter((l): l is TeacherLeaveRecord => !!l && typeof l === "object" && typeof l.date === "string")
+        : [];
     } catch {
       return [];
     }
@@ -152,7 +161,9 @@ export const MonthlyPlannerModal: React.FC<MonthlyPlannerModalProps> = ({
   const [generatedPlans, setGeneratedPlans] = useState<SavedLessonPlan[]>(() => {
     try {
       const saved = localStorage.getItem("lp_bulk_generated_plans");
-      return saved ? JSON.parse(saved) : [];
+      if (!saved) return [];
+      const parsed = JSON.parse(saved);
+      return sanitizeSavedPlans(parsed);
     } catch {
       return [];
     }
@@ -328,7 +339,7 @@ export const MonthlyPlannerModal: React.FC<MonthlyPlannerModalProps> = ({
   // =========================================================================
   const executeMonthlyGeneration = async () => {
     if (datesInRange.length === 0) {
-      alert("કૃપા કરીને માન્ય તારીખ ગાળો પસંદ કરો.");
+      setFeedbackMsg({ type: "error", text: "કૃપા કરીને માન્ય તારીખ ગાળો પસંદ કરો." });
       return;
     }
 
@@ -680,7 +691,11 @@ export const MonthlyPlannerModal: React.FC<MonthlyPlannerModalProps> = ({
     setGenMessage("સંપૂર્ણ આયોજન સફળતાપૂર્વક તૈયાર થઈ ગયું છે!");
 
     // Save to separate bulk storage (DO NOT pollute master diary)
-    localStorage.setItem("lp_bulk_generated_plans", JSON.stringify(generatedResults));
+    try {
+      localStorage.setItem("lp_bulk_generated_plans", JSON.stringify(generatedResults));
+    } catch {
+      // ignore storage quota errors
+    }
     setGeneratedPlans(generatedResults);
     setSelectedPlanIndex(0);
 
@@ -697,13 +712,18 @@ export const MonthlyPlannerModal: React.FC<MonthlyPlannerModalProps> = ({
 
   // Filtered plans in Hub Viewer
   const filteredHubPlans = useMemo(() => {
-    return generatedPlans.filter((plan, idx) => {
-      const matchSearch = !hubSearchTerm || 
-        plan.date.includes(hubSearchTerm) || 
-        plan.meta.dayOfWeek.includes(hubSearchTerm) ||
-        plan.rows.some(r => r.subject.includes(hubSearchTerm) || r.topic.includes(hubSearchTerm));
+    const q = hubSearchTerm.trim();
+    return generatedPlans.filter((plan) => {
+      if (!plan || typeof plan !== "object") return false;
+      const safeDate = asStr(plan.date);
+      const safeDay = asStr(plan.meta?.dayOfWeek);
+      const safeRows = Array.isArray(plan.rows) ? plan.rows : [];
+      const matchSearch = !q || 
+        safeDate.includes(q) || 
+        safeDay.includes(q) ||
+        safeRows.some(r => !!r && (asStr(r.subject).includes(q) || asStr(r.topic).includes(q)));
 
-      const matchMonth = hubMonthFilter === "all" || plan.date.startsWith(hubMonthFilter);
+      const matchMonth = hubMonthFilter === "all" || safeDate.startsWith(hubMonthFilter);
 
       return matchSearch && matchMonth;
     });
@@ -716,12 +736,19 @@ export const MonthlyPlannerModal: React.FC<MonthlyPlannerModalProps> = ({
     if (!activeHubPlan) return;
     setGeneratedPlans(prev => {
       const copy = [...prev];
-      const targetPlan = { ...copy[selectedPlanIndex] };
-      const targetRows = [...targetPlan.rows];
+      const existing = copy[selectedPlanIndex];
+      if (!existing) return prev;
+      const targetPlan = { ...existing };
+      const targetRows = Array.isArray(targetPlan.rows) ? [...targetPlan.rows] : [];
+      if (!targetRows[rowIdx]) return prev;
       targetRows[rowIdx] = { ...targetRows[rowIdx], [field]: val };
       targetPlan.rows = targetRows;
       copy[selectedPlanIndex] = targetPlan;
-      localStorage.setItem("lp_bulk_generated_plans", JSON.stringify(copy));
+      try {
+        localStorage.setItem("lp_bulk_generated_plans", JSON.stringify(copy));
+      } catch {
+        // ignore storage quota errors
+      }
       return copy;
     });
   };
@@ -742,7 +769,10 @@ export const MonthlyPlannerModal: React.FC<MonthlyPlannerModalProps> = ({
       });
     } catch (e) {
       console.error(e);
-      alert("પીડીએફ બનાવવામાં સમસ્યા આવી. કૃપા કરીને ફરી પ્રયત્ન કરો.");
+      setFeedbackMsg({
+        type: "error",
+        text: "પીડીએફ બનાવવામાં સમસ્યા આવી. કૃપા કરીને ફરી પ્રયત્ન કરો."
+      });
     } finally {
       setIsExportingPdf(false);
       setPdfProgress(0);
@@ -1481,13 +1511,13 @@ export const MonthlyPlannerModal: React.FC<MonthlyPlannerModalProps> = ({
                           <span className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${
                             isSelected ? "bg-white/20 text-white" : "bg-slate-100 text-slate-600"
                           }`}>
-                            {plan.meta.dayOfWeek}
+                            {plan.meta?.dayOfWeek || ""}
                           </span>
                         </div>
                         <div className={`text-[11px] truncate max-w-[200px] mt-0.5 ${
                           isSelected ? "text-indigo-100" : isTrain ? "text-amber-700 font-bold" : "text-slate-500"
                         }`}>
-                          {ev ? `${EVENT_CATEGORY_LABELS[ev.category] || "નોંધ"}: ${ev.title}` : `${plan.rows.filter(r => r.subject).length} તાસ આયોજન`}
+                          {ev ? `${EVENT_CATEGORY_LABELS[ev.category] || "નોંધ"}: ${ev.title}` : `${(Array.isArray(plan.rows) ? plan.rows : []).filter(r => r && r.subject).length} તાસ આયોજન`}
                         </div>
                       </div>
 
@@ -1619,21 +1649,25 @@ export const MonthlyPlannerModal: React.FC<MonthlyPlannerModalProps> = ({
                     <div className="border-4 border-indigo-900 rounded-xl p-3 text-center bg-indigo-50/50">
                       <h3 className="text-xl font-black text-indigo-950 font-display">દૈનિક આયોજન પોથી</h3>
                       <div className="text-xs font-bold text-slate-600 mt-1">
-                        શાળા: <span className="text-indigo-900">{activeHubPlan.meta.schoolName}</span> • 
-                        શિક્ષક: <span className="text-indigo-900">{activeHubPlan.meta.teacherName}</span>
+                        શાળા: <span className="text-indigo-900">{activeHubPlan.meta?.schoolName || ""}</span> • 
+                        શિક્ષક: <span className="text-indigo-900">{activeHubPlan.meta?.teacherName || ""}</span>
                       </div>
                       <div className="text-xs font-extrabold text-amber-700 mt-1">
-                        તારીખ: {formatDateGujarati(activeHubPlan.date)} ({activeHubPlan.meta.dayOfWeek})
+                        તારીખ: {formatDateGujarati(activeHubPlan.date)} ({activeHubPlan.meta?.dayOfWeek || ""})
                       </div>
                     </div>
 
                     {/* Compact Previous Skipped Days Note */}
-                    {activeHubPlan.previousSkipNotes && activeHubPlan.previousSkipNotes.length > 0 && (
-                      <div className="px-3.5 py-2 rounded-xl bg-amber-50 border border-amber-300 border-l-4 border-l-amber-600 text-xs font-extrabold text-amber-950">
-                        <span className="text-amber-700 mr-1.5">📌 અગાઉના દિવસની નોંધ:</span>
-                        {activeHubPlan.previousSkipNotes.join("  |  ")}
-                      </div>
-                    )}
+                    {(() => {
+                      const activeNotes = sanitizeStringArray(activeHubPlan.previousSkipNotes) || [];
+                      if (activeNotes.length === 0) return null;
+                      return (
+                        <div className="px-3.5 py-2 rounded-xl bg-amber-50 border border-amber-300 border-l-4 border-l-amber-600 text-xs font-extrabold text-amber-950">
+                          <span className="text-amber-700 mr-1.5">📌 અગાઉના દિવસની નોંધ:</span>
+                          {activeNotes.join("  |  ")}
+                        </div>
+                      );
+                    })()}
 
                     {/* Special Event Banner OR 8 Periods Table */}
                     {(() => {

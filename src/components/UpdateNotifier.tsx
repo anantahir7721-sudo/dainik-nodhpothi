@@ -50,9 +50,9 @@ interface NativeUpdaterPlugin {
   ): Promise<{ remove: () => Promise<void> }>;
 }
 
-const FALLBACK_VERSION = import.meta.env.VITE_APP_VERSION || "1.0.0";
-const FALLBACK_VERSION_CODE = Number(import.meta.env.VITE_APP_VERSION_CODE || "1");
-const GITHUB_REPO = (import.meta.env.VITE_GITHUB_REPO || "").trim();
+const FALLBACK_VERSION = (typeof import.meta !== "undefined" && import.meta.env?.VITE_APP_VERSION) || "1.0.0";
+const FALLBACK_VERSION_CODE = Number((typeof import.meta !== "undefined" && import.meta.env?.VITE_APP_VERSION_CODE) || "1");
+const GITHUB_REPO = String((typeof import.meta !== "undefined" && import.meta.env?.VITE_GITHUB_REPO) || "").trim();
 const FIXED_LATEST_VERSION_URL = GITHUB_REPO
   ? `https://github.com/${GITHUB_REPO}/releases/latest/download/version.json`
   : "";

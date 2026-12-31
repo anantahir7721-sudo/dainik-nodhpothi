@@ -60,16 +60,38 @@ import { UpdateNotifier } from "./components/UpdateNotifier";
 import { HelpGuideModal } from "./components/HelpGuideModal";
 import {
   EVENT_CATEGORY_LABELS,
+  asStr,
   hasAnyTeachingContent,
   hasPrintableContent,
   markTrainingAndShiftPlans,
   resolveSpecialEventForDisplay,
+  sanitizeLessonPlanRow,
+  sanitizeSavedPlans,
+  sanitizeStringArray,
   saveTrainingLeaveRecord,
 } from "./utils/trainingShift";
 import {
   formatEventDateHeader,
   generateHtmlVectorContent,
 } from "./utils/pdfExport";
+
+function safeStorageGet(key: string): string | null {
+  try {
+    return typeof localStorage !== "undefined" ? localStorage.getItem(key) : null;
+  } catch {
+    return null;
+  }
+}
+
+function safeStorageSet(key: string, value: string): void {
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(key, value);
+    }
+  } catch (err) {
+    console.warn(`Storage write skipped for ${key}:`, err);
+  }
+}
 
 import { jsPDF } from "jspdf";
 import html2canvas from "html2canvas";
@@ -356,7 +378,7 @@ export default function App() {
             email,
             displayName: (firebaseUser.displayName || email.split("@")[0] || "શિક્ષક").slice(0, 120),
             photoURL: (firebaseUser.photoURL || "").slice(0, 500),
-            schoolName: (localStorage.getItem("lp_school_name") || "").slice(0, 160),
+            schoolName: (safeStorageGet("lp_school_name") || "").slice(0, 160),
             role: "user",
             demoUsed: false,
             demoSubject: "",
@@ -443,8 +465,13 @@ export default function App() {
   // Master Timetable accessor
   const getMasterTimetable = (): WeeklyTimetable => {
     try {
-      const saved = localStorage.getItem("lp_master_timetable_v1");
-      if (saved) return JSON.parse(saved);
+      const saved = safeStorageGet("lp_master_timetable_v1");
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          return parsed as WeeklyTimetable;
+        }
+      }
     } catch (e) {
       console.error("Failed to load master timetable", e);
     }
@@ -463,8 +490,8 @@ export default function App() {
   // Main Metadata States (stored in localStorage for convenience)
   const [meta, setMeta] = useState<LessonPlanMeta>(() => {
     const today = new Date().toISOString().split("T")[0];
-    const savedName = localStorage.getItem("lp_user_name");
-    const savedSchool = localStorage.getItem("lp_school_name");
+    const savedName = safeStorageGet("lp_user_name");
+    const savedSchool = safeStorageGet("lp_school_name");
     return {
       date: today,
       dayOfWeek: getGujaratiDay(today),
@@ -491,14 +518,21 @@ export default function App() {
   // State to store which subjects are selected as taught by the teacher
   const [selectedTeacherSubjects, setSelectedTeacherSubjects] = useState<string[]>(() => {
     try {
-      const stored = localStorage.getItem("lp_subjects");
+      const stored = safeStorageGet("lp_subjects");
       if (stored) {
-        const parsed: string[] = JSON.parse(stored);
-        // Normalize any old English keys to only "English (S.L.)" and deduplicate
-        const normalized = parsed.map(s => 
-          (s === "અંગ્રેજી" || s === "English" || s === "અંગ્રેજી (S.L.)") ? "English (S.L.)" : s
-        );
-        return Array.from(new Set(normalized));
+        const parsed = JSON.parse(stored);
+        if (Array.isArray(parsed)) {
+          // Normalize any old English keys to only "English (S.L.)" and deduplicate
+          const normalized = parsed
+            .map((item) => asStr(item).trim())
+            .filter(Boolean)
+            .map(s => 
+              (s === "અંગ્રેજી" || s === "English" || s === "અંગ્રેજી (S.L.)") ? "English (S.L.)" : s
+            );
+          if (normalized.length > 0) {
+            return Array.from(new Set(normalized));
+          }
+        }
       }
     } catch (e) {
       console.error("Failed to load subjects", e);
@@ -508,7 +542,7 @@ export default function App() {
 
   // Persist selected subjects to localStorage
   useEffect(() => {
-    localStorage.setItem("lp_subjects", JSON.stringify(selectedTeacherSubjects));
+    safeStorageSet("lp_subjects", JSON.stringify(selectedTeacherSubjects));
   }, [selectedTeacherSubjects]);
 
   // Synchronize latest syllabus database from backend
@@ -556,8 +590,10 @@ export default function App() {
   // State for Saved Lesson Plans
   const [savedPlans, setSavedPlans] = useState<SavedLessonPlan[]>(() => {
     try {
-      const saved = localStorage.getItem("saved_lesson_plans");
-      return saved ? JSON.parse(saved) : [];
+      const saved = safeStorageGet("saved_lesson_plans");
+      if (!saved) return [];
+      const parsed = JSON.parse(saved);
+      return sanitizeSavedPlans(parsed);
     } catch (e) {
       console.error("Failed to load saved plans:", e);
       return [];
@@ -566,7 +602,7 @@ export default function App() {
 
   // Sync saved plans to localStorage
   useEffect(() => {
-    localStorage.setItem("saved_lesson_plans", JSON.stringify(savedPlans));
+    safeStorageSet("saved_lesson_plans", JSON.stringify(savedPlans));
   }, [savedPlans]);
 
   // Date Range selections
@@ -651,7 +687,7 @@ export default function App() {
 
     const skipSet = new Set<string>();
     try {
-      const savedLeaves = localStorage.getItem("lp_teacher_leaves_2026");
+      const savedLeaves = safeStorageGet("lp_teacher_leaves_2026");
       if (savedLeaves) {
         const parsed = JSON.parse(savedLeaves);
         if (Array.isArray(parsed)) {
@@ -715,8 +751,14 @@ export default function App() {
 
   // Load selected plan back into editing form
   const loadSavedPlan = (plan: SavedLessonPlan) => {
-    setMeta({ ...plan.meta });
-    setRows(plan.rows.map(r => ({ ...r })));
+    const safeMeta = plan?.meta && typeof plan.meta === "object"
+      ? { ...plan.meta, date: asStr(plan.meta.date || plan.date), dayOfWeek: asStr(plan.meta.dayOfWeek || getGujaratiDay(plan.date)) }
+      : { date: asStr(plan?.date), dayOfWeek: getGujaratiDay(asStr(plan?.date)), teacherName: meta.teacherName, schoolName: meta.schoolName };
+    const safeRows = Array.isArray(plan?.rows)
+      ? plan.rows.map((r, i) => sanitizeLessonPlanRow(r, i + 1))
+      : Array.from({ length: 8 }, (_, i) => sanitizeLessonPlanRow({}, i + 1));
+    setMeta(safeMeta);
+    setRows(safeRows);
     setStatusMsg({
       type: "success",
       msg: `તારીખ ${formatDateGujarati(plan.date)} નું સેવ કરેલ આયોજન પત્રક સફળતાપૂર્વક લોડ કરવામાં આવ્યું છે. તમો એમાં સુધારા-વધારા કરીને ફરીથી સેવ કરી શકો છો.`
@@ -853,9 +895,9 @@ export default function App() {
       [field]: value
     }));
     if (field === "teacherName") {
-      localStorage.setItem("lp_user_name", value);
+      safeStorageSet("lp_user_name", value);
     } else if (field === "schoolName") {
-      localStorage.setItem("lp_school_name", value);
+      safeStorageSet("lp_school_name", value);
     }
   };
 
@@ -1568,7 +1610,7 @@ export default function App() {
               onOpenEasyMonthWizard={() => setShowEasyMonthWizard(true)}
               onOpenTimetable={() => setShowTimetable(true)}
               onMarkTraining={handleMarkTrainingAndShift}
-              currentSkipNotes={savedPlans.find(p => p.date === meta.date)?.previousSkipNotes}
+              currentSkipNotes={sanitizeStringArray(savedPlans.find(p => p.date === meta.date)?.previousSkipNotes)}
             />
           )}
 
@@ -2041,7 +2083,7 @@ export default function App() {
                               📅 {formatDateGujarati(plan.date)}
                             </span>
                             <span className="text-[9px] font-semibold text-indigo-700 bg-indigo-50 px-1 py-0.5 rounded border border-indigo-100 mt-1 max-w-max">
-                              {plan.meta.dayOfWeek}
+                              {plan.meta?.dayOfWeek || ""}
                             </span>
                           </div>
                           <div className="flex items-center gap-1.5">
@@ -2425,18 +2467,19 @@ export default function App() {
                   
                   {/* School Name */}
                   <p className="text-sm font-bold text-slate-700 tracking-wide mb-1 flex items-center justify-center gap-1">
-                    <span className="text-indigo-800 font-extrabold mr-1">શાળા:</span> {plan.meta.schoolName || "(શાળાનું નામ)"}
+                    <span className="text-indigo-800 font-extrabold mr-1">શાળા:</span> {plan.meta?.schoolName || "(શાળાનું નામ)"}
                   </p>
 
                   {/* Teacher's Name */}
                   <p className="text-xs font-bold text-slate-500 flex items-center justify-center gap-1">
-                    <span className="text-slate-400">વિષય શિક્ષક:</span> <span className="text-indigo-800 font-semibold">{plan.meta.teacherName || "(નામ)"}</span>
+                    <span className="text-slate-400">વિષય શિક્ષક:</span> <span className="text-indigo-800 font-semibold">{plan.meta?.teacherName || "(નામ)"}</span>
                   </p>
                 </div>
 
                 {/* 2. Date / Day Bar (તારીખ & વાર) */}
                 {(() => {
                   const ev = resolveSpecialEventForDisplay(plan);
+                  const skipNotes = sanitizeStringArray(plan.previousSkipNotes) || [];
                   const dateLabel =
                     ev && ev.endDate && ev.endDate !== ev.startDate
                       ? `${formatDateGujarati(ev.startDate)} થી ${formatDateGujarati(ev.endDate)}`
@@ -2453,14 +2496,14 @@ export default function App() {
                         <div className="text-right flex items-center justify-end gap-1 font-display">
                           <span>વાર:</span>
                           <span className="font-bold text-amber-300">
-                            {ev && ev.endDate && ev.endDate !== ev.startDate ? "ખાસ આયોજન" : plan.meta.dayOfWeek || "—"}
+                            {ev && ev.endDate && ev.endDate !== ev.startDate ? "ખાસ આયોજન" : plan.meta?.dayOfWeek || "—"}
                           </span>
                         </div>
                       </div>
-                      {plan.previousSkipNotes && plan.previousSkipNotes.length > 0 && (
+                      {skipNotes.length > 0 && (
                         <div className="mb-2.5 px-3 py-1.5 rounded-lg text-[11px] font-extrabold" style={{ backgroundColor: "#fffbeb", border: "1.5px solid #f59e0b", borderLeft: "5px solid #d97706", color: "#78350f" }}>
                           <span style={{ color: "#b45309", marginRight: "6px" }}>📌 અગાઉના દિવસની નોંધ:</span>
-                          {plan.previousSkipNotes.join("  |  ")}
+                          {skipNotes.join("  |  ")}
                         </div>
                       )}
                       {ev && (
@@ -2512,7 +2555,8 @@ export default function App() {
                       </tr>
                     </thead>
                     <tbody>
-                      {plan.rows.map((row, rIdx) => {
+                      {(Array.isArray(plan.rows) ? plan.rows : []).map((rawRow, rIdx) => {
+                        const row = sanitizeLessonPlanRow(rawRow, rIdx + 1);
                         const bgHex = rIdx % 2 === 0 ? "#ffffff" : "#f8fafc";
                         const hasContent = !!(row.subject || row.chapter || row.topic);
 
@@ -2814,16 +2858,17 @@ export default function App() {
                   <h2 style={{ fontSize: "24px", fontWeight: 800, color: "#1e1b4b", margin: "0 0 4px 0" }}>દૈનિક આયોજન પોથી</h2>
                   <p style={{ fontSize: "14px", fontWeight: "bold", color: "#334155", margin: "0 0 4px 0", textAlign: "center", lineHeight: "24px" }}>
                     <span style={{ fontSize: "12px", fontWeight: 800, color: "#4338ca", marginRight: "4px" }}>શાળા:</span>
-                    <span style={{ display: "inline-block", verticalAlign: "middle", lineHeight: "20px" }}>{plan.meta.schoolName || "(શાળાનું નામ)"}</span>
+                    <span style={{ display: "inline-block", verticalAlign: "middle", lineHeight: "20px" }}>{plan.meta?.schoolName || "(શાળાનું નામ)"}</span>
                   </p>
                   <p style={{ fontSize: "12px", fontWeight: "bold", color: "#64748b", margin: 0, textAlign: "center", lineHeight: "20px" }}>
-                    <span style={{ display: "inline-block", verticalAlign: "middle" }}>વિષય શિક્ષક:</span> <span style={{ color: "#3730a3", fontWeight: "bold", display: "inline-block", verticalAlign: "middle" }}>{plan.meta.teacherName || "(નામ)"}</span>
+                    <span style={{ display: "inline-block", verticalAlign: "middle" }}>વિષય શિક્ષક:</span> <span style={{ color: "#3730a3", fontWeight: "bold", display: "inline-block", verticalAlign: "middle" }}>{plan.meta?.teacherName || "(નામ)"}</span>
                   </p>
                 </div>
 
                 {/* Date / Day Bar */}
                 {(() => {
                   const ev = resolveSpecialEventForDisplay(plan);
+                  const skipNotes = sanitizeStringArray(plan.previousSkipNotes) || [];
                   const dateLabel =
                     ev && ev.endDate && ev.endDate !== ev.startDate
                       ? `${formatDateGujarati(ev.startDate)} થી ${formatDateGujarati(ev.endDate)}`
@@ -2832,12 +2877,12 @@ export default function App() {
                     <>
                       <div style={{ display: "grid", gridTemplateColumns: "1.3fr 0.7fr", backgroundColor: "#1e1b4b", color: "white", fontWeight: 600, padding: "8px 16px", borderRadius: "8px", marginBottom: "8px", fontSize: "13px" }}>
                         <div>તારીખ: <span style={{ color: "#f59e0b", fontWeight: "bold" }}>{dateLabel}</span></div>
-                        <div style={{ textAlign: "right" }}>વાર: <span style={{ color: "#f59e0b", fontWeight: "bold" }}>{ev && ev.endDate && ev.endDate !== ev.startDate ? "ખાસ આયોજન" : plan.meta.dayOfWeek || "—"}</span></div>
+                        <div style={{ textAlign: "right" }}>વાર: <span style={{ color: "#f59e0b", fontWeight: "bold" }}>{ev && ev.endDate && ev.endDate !== ev.startDate ? "ખાસ આયોજન" : plan.meta?.dayOfWeek || "—"}</span></div>
                       </div>
-                      {plan.previousSkipNotes && plan.previousSkipNotes.length > 0 && (
+                      {skipNotes.length > 0 && (
                         <div style={{ backgroundColor: "#fffbeb", border: "1.5px solid #f59e0b", borderLeft: "5px solid #d97706", borderRadius: "8px", padding: "6px 12px", marginBottom: "8px", fontSize: "11px", color: "#78350f", fontWeight: 800 }}>
                           <span style={{ color: "#b45309", marginRight: "6px" }}>📌 અગાઉના દિવસની નોંધ:</span>
-                          {plan.previousSkipNotes.join("  |  ")}
+                          {skipNotes.join("  |  ")}
                         </div>
                       )}
                       {ev && (
@@ -2872,7 +2917,8 @@ export default function App() {
                       </tr>
                     </thead>
                     <tbody>
-                      {plan.rows.map((row, rIdx) => {
+                      {(Array.isArray(plan.rows) ? plan.rows : []).map((rawRow, rIdx) => {
+                        const row = sanitizeLessonPlanRow(rawRow, rIdx + 1);
                         const bg = rIdx % 2 === 0 ? "#ffffff" : "#f8fafc";
                         const hasContent = !!(row.subject || row.chapter || row.topic);
                         return (

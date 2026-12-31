@@ -11,7 +11,7 @@ import {
   Eye
 } from "lucide-react";
 import { LessonPlanRow, LessonPlanMeta, SavedLessonPlan } from "../types";
-import { EVENT_CATEGORY_LABELS, resolveSpecialEventForDisplay } from "../utils/trainingShift";
+import { EVENT_CATEGORY_LABELS, resolveSpecialEventForDisplay, sanitizeStringArray } from "../utils/trainingShift";
 import { formatEventDateHeader } from "../utils/pdfExport";
 
 interface StepThreeExportProps {
@@ -66,7 +66,7 @@ export const StepThreeExport: React.FC<StepThreeExportProps> = ({
     () => resolveSpecialEventForDisplay(currentSavedPlan || { date: meta.date, meta, rows }),
     [currentSavedPlan, meta, rows]
   );
-  const currentSkipNotes = currentSavedPlan?.previousSkipNotes || [];
+  const currentSkipNotes = sanitizeStringArray(currentSavedPlan?.previousSkipNotes) || [];
 
   return (
     <div className="w-full max-w-3xl mx-auto flex flex-col gap-6 no-print">
@@ -193,7 +193,7 @@ export const StepThreeExport: React.FC<StepThreeExportProps> = ({
           <div className="space-y-2 max-h-[220px] overflow-y-auto pr-1">
             {savedPlans.map((plan) => {
               const ev = resolveSpecialEventForDisplay(plan);
-              const noteCount = plan.previousSkipNotes?.length || 0;
+              const skipNotes = sanitizeStringArray(plan.previousSkipNotes) || [];
               const dateRangeText =
                 ev && ev.endDate && ev.endDate !== ev.startDate
                   ? `${formatDateGujarati(ev.startDate)} થી ${formatDateGujarati(ev.endDate)}`
@@ -209,16 +209,16 @@ export const StepThreeExport: React.FC<StepThreeExportProps> = ({
                   </span>
                   <div className="flex flex-wrap items-center gap-1.5 mt-1">
                     <span className="text-[10px] font-semibold text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded border border-indigo-100">
-                      {ev && ev.endDate && ev.endDate !== ev.startDate ? "ખાસ આયોજન" : plan.meta.dayOfWeek}
+                      {ev && ev.endDate && ev.endDate !== ev.startDate ? "ખાસ આયોજન" : plan.meta?.dayOfWeek || ""}
                     </span>
                     {ev && (
                       <span className="text-[10px] font-extrabold text-amber-900 bg-amber-100 px-1.5 py-0.5 rounded border border-amber-300">
                         {EVENT_CATEGORY_LABELS[ev.category] || "નોંધ"} : {ev.title}
                       </span>
                     )}
-                    {noteCount > 0 && (
+                    {skipNotes.length > 0 && (
                       <span className="text-[10px] font-bold text-amber-800 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">
-                        📌 {plan.previousSkipNotes!.join(" | ")}
+                        📌 {skipNotes.join(" | ")}
                       </span>
                     )}
                   </div>

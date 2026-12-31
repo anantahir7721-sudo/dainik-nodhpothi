@@ -41,7 +41,12 @@ export const WeeklyTimetableGenerator: React.FC<WeeklyTimetableGeneratorProps> =
   const [timetable, setTimetable] = useState<WeeklyTimetable>(() => {
     try {
       const saved = localStorage.getItem("lp_master_timetable_v1");
-      if (saved) return JSON.parse(saved);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          return parsed as WeeklyTimetable;
+        }
+      }
     } catch (e) {
       console.error("Failed to parse saved master timetable", e);
     }
