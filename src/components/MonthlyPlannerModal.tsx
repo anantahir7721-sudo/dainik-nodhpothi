@@ -55,6 +55,7 @@ import {
   formatEventDateHeader
 } from "../utils/pdfExport";
 import { HomeworkCombobox } from "./HomeworkCombobox";
+import { buildRandomFreePeriodRow } from "../utils/timetableUtils";
 import {
   buildTrainingRows,
   markTrainingAndShiftPlans,
@@ -474,6 +475,7 @@ export const MonthlyPlannerModal: React.FC<MonthlyPlannerModalProps> = ({
       const daySchedule = activeTimetable[dayName] || GSS_LAKHAPAR_TIMETABLE_PRESET[dayName] || [];
       const monthEntry = MONTHLY_SYLLABUS_2026_27.find(m => m.monthId === monthKey) || currentMonthEntry;
       const rows: LessonPlanRow[] = [];
+      const usedFreeTopics = new Set<string>();
 
       for (let p = 0; p < 8; p++) {
         const schedulePeriod = daySchedule[p] || { type: "free", value: "", standard: "9" };
@@ -640,43 +642,9 @@ export const MonthlyPlannerModal: React.FC<MonthlyPlannerModalProps> = ({
               teachingTime: "૩૫ મિનિટ"
             });
           }
-        } else if (schedulePeriod.type === "office") {
-          rows.push({
-            periodNo,
-            standard: "",
-            subject: "વહીવટી કાર્ય",
-            chapter: "કચેરી કામગીરી",
-            topic: "વિદ્યાર્થી હાજરી, મૂલ્યાંકન પત્રક અને પરિણામ નોંધણી",
-            learningOutcome: "શાળા વહીવટી અને શૈક્ષણિક દફતર નોંધણી પૂર્ણ થાય છે",
-            teachingAid: "હાજરી રજિસ્ટર, નોંધ પોથી",
-            homework: "",
-            teachingTime: "૩૫ મિનિટ"
-          });
-        } else if (schedulePeriod.type === "other") {
-          rows.push({
-            periodNo,
-            standard: "",
-            subject: schedulePeriod.value || "સહ-અભ્યાસિક પ્રવૃત્તિ",
-            chapter: "પ્રવૃત્તિ / પ્રયોગશાળા",
-            topic: schedulePeriod.value || "વિજ્ઞાન લેબ પ્રયોગ નિદર્શન / રમત-ગમત / બાલસભા",
-            learningOutcome: "વિદ્યાર્થીઓનો પ્રાયોગિક અને સર્વાંગી વિકાસ થાય છે",
-            teachingAid: "પ્રયોગશાળા સાધનો, રમત સાધનો",
-            homework: "",
-            teachingTime: "૩૫ મિનિટ"
-          });
         } else {
-          // Meaningful educational session instead of blank
-          rows.push({
-            periodNo,
-            standard: "",
-            subject: "વિદ્યાર્થી માર્ગદર્શન",
-            chapter: "શૈક્ષણિક સમીક્ષા",
-            topic: "સ્વાધ્યાય ચકાસણી / ઉપચારાત્મક માર્ગદર્શન તાસ",
-            learningOutcome: "વિદ્યાર્થીઓની વ્યક્તિગત મુશ્કેલીઓ જાણી નિવારણ કરવામાં આવે છે",
-            teachingAid: "સ્વાધ્યાય પોથી",
-            homework: "",
-            teachingTime: "૩૫ મિનિટ"
-          });
+          // Any free/empty period is auto-filled with "અન્ય વહીવટી અને શૈક્ષણિક કામગીરી" + random task
+          rows.push(buildRandomFreePeriodRow(periodNo, `${dateStr}-mp-${periodNo}`, usedFreeTopics));
         }
       }
 
@@ -1150,15 +1118,18 @@ export const MonthlyPlannerModal: React.FC<MonthlyPlannerModalProps> = ({
                                     {pIdx + 1}
                                   </span>
 
-                                  {/* Type selector */}
+                                  {/* Type selector: only subject or free */}
                                   <select
-                                    value={period.type}
-                                    onChange={(e) => updateTimetablePeriod(dayName, pIdx, { type: e.target.value as any })}
+                                    value={period.type === "subject" ? "subject" : "free"}
+                                    onChange={(e) =>
+                                      updateTimetablePeriod(dayName, pIdx, {
+                                        type: e.target.value === "subject" ? "subject" : "free",
+                                        value: e.target.value === "subject" ? period.value || "ગણિત" : "",
+                                      })
+                                    }
                                     className="bg-white border border-slate-200 rounded px-1.5 py-1 text-xs font-bold text-slate-800 focus:border-indigo-500"
                                   >
                                     <option value="subject">વિષય</option>
-                                    <option value="office">વહીવટી</option>
-                                    <option value="other">પ્રવૃત્તિ/લેબ</option>
                                     <option value="free">ખાલી તાસ</option>
                                   </select>
 
@@ -1174,7 +1145,7 @@ export const MonthlyPlannerModal: React.FC<MonthlyPlannerModalProps> = ({
                                     </select>
                                   )}
 
-                                  {/* Subject / Value Selector */}
+                                  {/* Subject Selector or Auto-fill Free Note */}
                                   {period.type === "subject" ? (
                                     <select
                                       value={period.value || "ગણિત"}
@@ -1190,13 +1161,9 @@ export const MonthlyPlannerModal: React.FC<MonthlyPlannerModalProps> = ({
                                       <option value="સંસ્કૃત">સંસ્કૃત</option>
                                     </select>
                                   ) : (
-                                    <input
-                                      type="text"
-                                      value={period.value || ""}
-                                      placeholder={period.type === "office" ? "કચેરી કામ" : period.type === "other" ? "પ્રવૃત્તિ / P.T." : "ખાલી"}
-                                      onChange={(e) => updateTimetablePeriod(dayName, pIdx, { value: e.target.value })}
-                                      className="flex-1 bg-white border border-slate-200 rounded px-2 py-1 text-xs text-slate-700"
-                                    />
+                                    <span className="flex-1 text-[11px] font-medium text-slate-500 px-1 truncate">
+                                      અન્ય વહીવટી / શૈક્ષણિક કામ (ઓટો)
+                                    </span>
                                   )}
                                 </div>
                               );

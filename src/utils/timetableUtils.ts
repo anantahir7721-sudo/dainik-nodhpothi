@@ -21,6 +21,66 @@ export const SHORT_DAY_LABELS: Record<string, string> = {
 export const TIMETABLE_STORAGE_KEY = "lp_master_timetable_v1";
 export const CONFIRMED_FREE_DAYS_KEY = "lp_timetable_confirmed_days_v1";
 
+export const FREE_PERIOD_SUBJECT = "અન્ય";
+export const FREE_PERIOD_CHAPTER = "અન્ય વહીવટી અને શૈક્ષણિક કામગીરી";
+
+export const FREE_PERIOD_TASKS: string[] = [
+  "નોટબુક અને સ્વાધ્યાય પોથી તપાસવી",
+  "ઓફિસ વર્ક અને ફાઈલિંગ",
+  "ઓનલાઇન ડેટા એન્ટ્રી અને પોર્ટલ કામગીરી",
+  "વિદ્યાર્થી હાજરી અને દફતર નોંધણી",
+  "શિષ્યવૃત્તિ યાદી અને વહીવટી કામગીરી",
+  "Udice+ રજિસ્ટર નોંધણી",
+  "લાઇબ્રેરી / વાંચન માર્ગદર્શન",
+  "પાઠ આયોજન અને મૂલ્યાંકન કામગીરી",
+  "પ્રયોગશાળા / શૈક્ષણિક સાધન તૈયારી",
+  "ઉપચારાત્મક શિક્ષણ / વિદ્યાર્થી માર્ગદર્શન",
+  "સહ-શૈક્ષણિક પ્રવૃત્તિ આયોજન",
+];
+
+function hashString(input: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return Math.abs(h >>> 0);
+}
+
+/**
+ * Generates a realistic administrative/educational row for any free period.
+ * Uses a deterministic hash over date + period + jitter to vary tasks smoothly
+ * without repeating the same task on the same day.
+ */
+export function buildRandomFreePeriodRow(
+  periodNo: number,
+  seedKey: string,
+  avoidTopics?: Set<string>
+): LessonPlanRow {
+  const pool =
+    avoidTopics && avoidTopics.size < FREE_PERIOD_TASKS.length
+      ? FREE_PERIOD_TASKS.filter((t) => !avoidTopics.has(t))
+      : FREE_PERIOD_TASKS;
+  const idx = hashString(`${seedKey}-${periodNo}`) % pool.length;
+  const chosenTopic = pool[idx];
+  if (avoidTopics) {
+    avoidTopics.add(chosenTopic);
+  }
+
+  return {
+    periodNo,
+    standard: "",
+    subject: FREE_PERIOD_SUBJECT,
+    chapter: FREE_PERIOD_CHAPTER,
+    topic: chosenTopic,
+    learningOutcome: "શાળા વહીવટી અને શૈક્ષણિક કામગીરી સુચારુ રીતે પૂર્ણ થાય છે.",
+    teachingAid: "નોંધપોથી / રજિસ્ટર",
+    homework: "—",
+    teachingTime: "૩૫ મિનિટ",
+    isManualMode: true,
+  };
+}
+
 export function createEmptyWeeklyTimetable(): WeeklyTimetable {
   const initial: WeeklyTimetable = {};
   WORKING_DAYS.forEach((day) => {
@@ -47,13 +107,11 @@ export function sanitizeTimetable(raw: unknown): WeeklyTimetable {
         if (!s || typeof s !== "object") {
           return { type: "free", value: "", standard: "9" };
         }
-        const type =
-          s.type === "subject" || s.type === "office" || s.type === "other"
-            ? s.type
-            : "free";
+        // Only two states: "subject" or "free" (legacy office/other collapse into free auto-fill)
+        const isSubject = s.type === "subject" && typeof s.value === "string" && !!s.value.trim();
         return {
-          type,
-          value: typeof s.value === "string" ? s.value : "",
+          type: isSubject ? "subject" : "free",
+          value: isSubject && typeof s.value === "string" ? s.value.trim() : "",
           standard: typeof s.standard === "string" && s.standard.trim() ? s.standard : "9",
         };
       });
@@ -141,9 +199,7 @@ export interface WeeklyTimetableStatus {
 
 export function isSlotAssigned(slot: WeeklyPeriod | undefined): boolean {
   if (!slot) return false;
-  if (slot.type === "free") return false;
-  if (slot.type === "subject") return !!slot.value.trim();
-  return true; // office or other
+  return slot.type === "subject" && !!slot.value.trim();
 }
 
 export function analyzeWeeklyTimetable(
@@ -158,12 +214,11 @@ export function analyzeWeeklyTimetable(
   const days: DayTimetableStatus[] = WORKING_DAYS.map((day) => {
     const slots = Array.isArray(timetable?.[day]) ? timetable[day] : [];
     const assignedCount = slots.filter(isSlotAssigned).length;
-    const subjectCount = slots.filter((s) => s?.type === "subject" && !!s.value.trim()).length;
     const isConfirmedFree = assignedCount === 0 && freeSet.has(day);
     const isDone = assignedCount > 0 || isConfirmedFree;
 
     totalAssignedSlots += assignedCount;
-    totalSubjectSlots += subjectCount;
+    totalSubjectSlots += assignedCount;
     if (!isDone) {
       missingDays.push(day);
     }
@@ -172,7 +227,7 @@ export function analyzeWeeklyTimetable(
       day,
       shortLabel: SHORT_DAY_LABELS[day] || day,
       assignedCount,
-      subjectCount,
+      subjectCount: assignedCount,
       isConfirmedFree,
       isDone,
     };
@@ -193,47 +248,36 @@ export function analyzeWeeklyTimetable(
 export function buildRowsFromTimetable(
   timetable: WeeklyTimetable,
   dayOfWeek: string,
-  allowedSubjects?: string[]
+  allowedSubjects?: string[],
+  dateSeed?: string
 ): LessonPlanRow[] {
   const slots = Array.isArray(timetable?.[dayOfWeek]) ? timetable[dayOfWeek] : [];
   const allowedSet =
     Array.isArray(allowedSubjects) && allowedSubjects.length > 0
       ? new Set(allowedSubjects)
       : null;
+  const usedFreeTopics = new Set<string>();
+  const seedBase = dateSeed || dayOfWeek || "day";
 
   return Array.from({ length: 8 }, (_, idx) => {
     const slot = slots[idx];
-    const base: LessonPlanRow = {
-      periodNo: idx + 1,
-      standard: slot?.standard?.trim() ? slot.standard : "9",
-      subject: "",
-      chapter: "",
-      topic: "",
-      learningOutcome: "",
-      teachingAid: "",
-      homework: "",
-      isManualMode: false,
-    };
-    if (!slot || slot.type === "free") {
-      return base;
-    }
-    if (slot.type === "subject" && slot.value.trim()) {
+    if (slot && slot.type === "subject" && slot.value.trim()) {
       const subj = slot.value.trim();
-      if (allowedSet && !allowedSet.has(subj) && subj !== "અન્ય") {
-        return base;
+      if (!allowedSet || allowedSet.has(subj) || subj === FREE_PERIOD_SUBJECT) {
+        return {
+          periodNo: idx + 1,
+          standard: slot.standard?.trim() ? slot.standard : "9",
+          subject: subj,
+          chapter: "",
+          topic: "",
+          learningOutcome: "",
+          teachingAid: "",
+          homework: "",
+          isManualMode: false,
+        };
       }
-      return {
-        ...base,
-        subject: subj,
-      };
     }
-    // office or other
-    return {
-      ...base,
-      subject: "અન્ય",
-      chapter: "અન્ય શૈક્ષણિક/વહીવટી પ્રવૃત્તિઓ",
-      topic: slot.value.trim() || (slot.type === "office" ? "ઓફિસ વર્ક" : "અન્ય પ્રવૃત્તિ"),
-      isManualMode: true,
-    };
+    // Every free/empty period is auto-filled with "અન્ય વહીવટી અને શૈક્ષણિક કામગીરી" + varied random task
+    return buildRandomFreePeriodRow(idx + 1, `${seedBase}-p${idx + 1}`, usedFreeTopics);
   });
 }

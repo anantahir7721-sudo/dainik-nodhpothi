@@ -377,14 +377,14 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-indigo-950 via-indigo-900 to-slate-900 flex items-center justify-center p-4 font-sans">
+    <div className="min-h-screen bg-gradient-to-br from-indigo-950 via-indigo-900 to-slate-900 flex items-start sm:items-center justify-center p-3 sm:p-6 pt-8 pb-8 safe-top safe-bottom font-sans overflow-y-auto">
       <motion.div
-        initial={{ opacity: 0, y: 16 }}
+        initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
         className="w-full max-w-4xl grid grid-cols-1 lg:grid-cols-12 rounded-3xl overflow-hidden shadow-2xl border border-white/15 bg-white"
       >
-        {/* Left Feature Highlights */}
-        <div className="lg:col-span-5 bg-gradient-to-br from-blue-700 via-indigo-800 to-indigo-950 text-white p-6 sm:p-8 flex flex-col justify-between">
+        {/* Left Feature Highlights (shown below login form on mobile) */}
+        <div className="order-2 lg:order-1 lg:col-span-5 bg-gradient-to-br from-blue-700 via-indigo-800 to-indigo-950 text-white p-6 sm:p-8 flex flex-col justify-between">
           <div className="space-y-6">
             <div className="flex items-center gap-3">
               <div className="w-12 h-12 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
@@ -439,8 +439,8 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
           </div>
         </div>
 
-        {/* Right Login Form */}
-        <div className="lg:col-span-7 p-6 sm:p-8 flex flex-col justify-center bg-white text-slate-800">
+        {/* Right Login Form (shown FIRST on mobile so button is immediately visible) */}
+        <div className="order-1 lg:order-2 lg:col-span-7 p-5 sm:p-8 flex flex-col justify-center bg-white text-slate-800">
           {/* Switch Tabs */}
           <div className="grid grid-cols-2 gap-2 p-1.5 bg-slate-100 rounded-2xl mb-6">
             <button

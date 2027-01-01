@@ -31,6 +31,7 @@ import {
   getGujaratiDaySafe,
   groupConsecutiveSkipEntries,
 } from "../utils/trainingShift";
+import { buildRandomFreePeriodRow } from "../utils/timetableUtils";
 
 interface EasyMonthWizardProps {
   isOpen: boolean;
@@ -514,6 +515,12 @@ export const EasyMonthWizard: React.FC<EasyMonthWizardProps> = ({
 
     const generatedPlans: SavedLessonPlan[] = workingDates.map((dateStr) => {
       const notes = notesByWorkingDate.get(dateStr);
+      const rawRows = assignedRowsByDate.get(dateStr) || buildEmptyRows();
+      const usedFreeTopics = new Set<string>();
+      const finalRows = rawRows.map((row, pIdx) => {
+        if (row.subject || row.topic) return row;
+        return buildRandomFreePeriodRow(pIdx + 1, `${dateStr}-emw-${pIdx + 1}`, usedFreeTopics);
+      });
       return {
         date: dateStr,
         meta: {
@@ -521,7 +528,7 @@ export const EasyMonthWizard: React.FC<EasyMonthWizardProps> = ({
           date: dateStr,
           dayOfWeek: getGujaratiDaySafe(dateStr),
         },
-        rows: assignedRowsByDate.get(dateStr) || buildEmptyRows(),
+        rows: finalRows,
         ...(notes && notes.length > 0 ? { previousSkipNotes: notes } : {}),
       };
     });

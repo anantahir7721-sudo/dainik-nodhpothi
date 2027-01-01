@@ -685,7 +685,7 @@ export default function App() {
       });
       return;
     }
-    const generatedRows = buildRowsFromTimetable(timetable, dayName, effectiveTeacherSubjects);
+    const generatedRows = buildRowsFromTimetable(timetable, dayName, effectiveTeacherSubjects, meta.date);
     setRows(generatedRows);
     const filledCount = generatedRows.filter((r) => !!r.subject).length;
     setStatusMsg({
@@ -957,7 +957,7 @@ export default function App() {
       if (!hasSaved) {
         setRows((prevRows) => {
           if (hasAnyTeachingContent(prevRows)) return prevRows;
-          return buildRowsFromTimetable(timetable, calculatedDay, effectiveTeacherSubjects);
+          return buildRowsFromTimetable(timetable, calculatedDay, effectiveTeacherSubjects, meta.date);
         });
       }
     }
