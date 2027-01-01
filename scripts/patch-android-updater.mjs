@@ -81,6 +81,17 @@ if (fs.existsSync(gradlePath)) {
   let content = fs.readFileSync(gradlePath, 'utf8');
   content = content.replace(/versionCode\s+\d+/, `versionCode ${verCode}`);
   content = content.replace(/versionName\s+"[^"]+"/, `versionName "${verName}"`);
+  if (!content.includes('com.google.android.gms:play-services-auth')) {
+    if (/dependencies\s*\{/.test(content)) {
+      content = content.replace(
+        /dependencies\s*\{/,
+        "dependencies {\n    implementation 'com.google.android.gms:play-services-auth:21.2.0'"
+      );
+      console.log('Added play-services-auth:21.2.0 to android/app/build.gradle');
+    } else {
+      console.warn('WARNING: dependencies block not found in android/app/build.gradle');
+    }
+  }
   fs.writeFileSync(gradlePath, content);
   console.log(`Updated build.gradle to versionName=${verName}, versionCode=${verCode}`);
 }

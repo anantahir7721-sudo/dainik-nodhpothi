@@ -22,12 +22,27 @@ import {
 } from 'firebase/auth';
 import { auth, googleProvider } from '../firebase';
 import { SUBJECT_PRICE_INR, DEMO_DAYS } from '../utils/accessControl';
+import firebaseConfig from '../../firebase-applet-config.json';
 
 const DEFAULT_AUTH_BRIDGE_URL =
   import.meta.env.VITE_WEB_AUTH_BRIDGE_URL ||
   'https://ais-pre-he5o5swgitvnn7amut3iib-908899511909.asia-southeast1.run.app';
 
+const WEB_OAUTH_CLIENT_ID =
+  import.meta.env.VITE_GOOGLE_WEB_CLIENT_ID ||
+  (firebaseConfig as { oAuthClientId?: string }).oAuthClientId ||
+  '';
+
+interface NativeGoogleSignInResult {
+  idToken?: string;
+  email?: string;
+  displayName?: string;
+  photoUrl?: string;
+}
+
 interface NativeAuthPlugin {
+  nativeGoogleSignIn?: (opts: { serverClientId: string }) => Promise<NativeGoogleSignInResult>;
+  nativeGoogleSignOut?: () => Promise<{ signedOut: boolean }>;
   openExternalUrl?: (opts: { url: string }) => Promise<{ opened: boolean }>;
   getLaunchAuthUrl?: () => Promise<{ url: string }>;
   addListener?: (
@@ -45,7 +60,12 @@ function getNativeAuthPlugin(): NativeAuthPlugin | null {
     const isNative =
       typeof w.Capacitor?.isNativePlatform === 'function' && w.Capacitor.isNativePlatform();
     const plugin = w.Capacitor?.Plugins?.AppUpdater;
-    if (isNative && plugin && typeof plugin.openExternalUrl === 'function') {
+    if (
+      isNative &&
+      plugin &&
+      (typeof plugin.nativeGoogleSignIn === 'function' ||
+        typeof plugin.openExternalUrl === 'function')
+    ) {
       return plugin;
     }
   } catch {
@@ -99,6 +119,7 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [showRedirectFallback, setShowRedirectFallback] = useState(false);
+  const [showBrowserFallback, setShowBrowserFallback] = useState(false);
 
   // Process deep-link callback returned from Chrome inside native Android APK
   const handleNativeAuthUrl = React.useCallback(
@@ -211,35 +232,78 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
     };
   }, [handleNativeAuthUrl, onModeSelected]);
 
+  const openExternalBrowserAuth = async (mode: 'teacher' | 'admin') => {
+    const nativePlugin = getNativeAuthPlugin();
+    if (!nativePlugin || typeof nativePlugin.openExternalUrl !== 'function') return;
+    const state = generateStateToken();
+    try {
+      localStorage.setItem('lp_native_auth_state', state);
+    } catch {
+      // ignore
+    }
+    const bridgeUrl = `${DEFAULT_AUTH_BRIDGE_URL}/?native_auth=1&intent=${encodeURIComponent(
+      mode
+    )}&state=${encodeURIComponent(state)}`;
+    setLoading(true);
+    try {
+      await safeCallPluginMethod(() => nativePlugin.openExternalUrl?.({ url: bridgeUrl }));
+    } catch {
+      setErrorMsg('બ્રાઉઝર ખોલવામાં સમસ્યા આવી. કૃપા કરીને ફરી પ્રયત્ન કરો.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleGoogleSignIn = async (mode: 'teacher' | 'admin') => {
     setErrorMsg(null);
     setShowRedirectFallback(false);
+    setShowBrowserFallback(false);
     try {
       sessionStorage.setItem('lp_login_intent', mode);
     } catch {
       // ignore storage errors
     }
 
-    // Native Android APK: open real Chrome auth bridge so Firebase never shows "invalid action"
+    // Native Android APK: prefer true in-app Google Account Picker (NO Chrome browser opened!)
     const nativePlugin = getNativeAuthPlugin();
-    if (nativePlugin && typeof nativePlugin.openExternalUrl === 'function') {
-      const state = generateStateToken();
-      try {
-        localStorage.setItem('lp_native_auth_state', state);
-      } catch {
-        // ignore
+    if (nativePlugin) {
+      if (typeof nativePlugin.nativeGoogleSignIn === 'function' && WEB_OAUTH_CLIENT_ID) {
+        setLoading(true);
+        try {
+          const res = await safeCallPluginMethod<NativeGoogleSignInResult>(() =>
+            nativePlugin.nativeGoogleSignIn?.({ serverClientId: WEB_OAUTH_CLIENT_ID })
+          );
+          if (!res?.idToken) {
+            throw new Error('NO_ID_TOKEN');
+          }
+          await signInWithCredential(auth, GoogleAuthProvider.credential(res.idToken));
+          if (onClearNotice) onClearNotice();
+          if (onModeSelected) onModeSelected(mode);
+        } catch (err: unknown) {
+          const rawCode = String((err as { code?: string | number })?.code || '');
+          const rawMsg = String((err as { message?: string })?.message || '');
+          if (rawCode === '12501' || rawMsg.toLowerCase().includes('cancel')) {
+            setErrorMsg('Google લોગિન રદ કરવામાં આવ્યું. લોગિન કરવા ફરી બટન દબાવો.');
+          } else if (rawCode === '10' || rawMsg.includes('(10)') || rawMsg.includes('SHA-1')) {
+            setShowBrowserFallback(true);
+            setErrorMsg(
+              'એપની અંદર સીધા લોગિન માટે Firebase Console માં Android એપનો SHA-1 ઉમેરવો જરૂરી છે (GitHub Actions Build Summary માં SHA-1 આપેલ છે). હાલમાં નીચેના વૈકલ્પિક બટનથી લોગિન કરી શકો છો.'
+            );
+          } else {
+            setShowBrowserFallback(true);
+            setErrorMsg(
+              'સીધા Google લોગિનમાં સમસ્યા આવી. કૃપા કરીને ફરી પ્રયત્ન કરો અથવા નીચેના વૈકલ્પિક બટનથી લોગિન કરો.'
+            );
+          }
+          console.error('Native in-app Google Sign-In failed:', err);
+        } finally {
+          setLoading(false);
+        }
+        return;
       }
-      const bridgeUrl = `${DEFAULT_AUTH_BRIDGE_URL}/?native_auth=1&intent=${encodeURIComponent(
-        mode
-      )}&state=${encodeURIComponent(state)}`;
-      setLoading(true);
-      try {
-        await safeCallPluginMethod(() => nativePlugin.openExternalUrl?.({ url: bridgeUrl }));
-      } catch {
-        setErrorMsg('બ્રાઉઝર ખોલવામાં સમસ્યા આવી. કૃપા કરીને ફરી પ્રયત્ન કરો.');
-      } finally {
-        setLoading(false);
-      }
+
+      // Older APK build without nativeGoogleSignIn -> show hint and fall back to external auth
+      await openExternalBrowserAuth(mode);
       return;
     }
 
@@ -294,6 +358,10 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
   const handleSignOutCurrent = async () => {
     setLoading(true);
     try {
+      const nativePlugin = getNativeAuthPlugin();
+      if (nativePlugin && typeof nativePlugin.nativeGoogleSignOut === 'function') {
+        await safeCallPluginMethod(() => nativePlugin.nativeGoogleSignOut?.()).catch(() => {});
+      }
       await signOut(auth);
       try {
         sessionStorage.removeItem('lp_login_intent');
@@ -427,17 +495,27 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
           )}
 
           {errorMsg && (
-            <div className="mb-4 p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold space-y-2.5">
+            <div className="mb-4 p-3.5 rounded-2xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200 text-xs font-bold space-y-2.5">
               <div className="flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
                 <span>{errorMsg}</span>
               </div>
+              {showBrowserFallback && (
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => openExternalBrowserAuth(activeTab)}
+                  className="px-3.5 py-2.5 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-extrabold cursor-pointer disabled:opacity-60 min-h-[44px]"
+                >
+                  બ્રાઉઝર દ્વારા લોગિન કરો (વૈકલ્પિક)
+                </button>
+              )}
               {showRedirectFallback && (
                 <button
                   type="button"
                   disabled={loading}
                   onClick={() => handleRedirectFallback(activeTab)}
-                  className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold cursor-pointer disabled:opacity-60"
+                  className="px-3.5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold cursor-pointer disabled:opacity-60 min-h-[44px]"
                 >
                   બીજી રીતથી લોગિન કરો (Redirect)
                 </button>

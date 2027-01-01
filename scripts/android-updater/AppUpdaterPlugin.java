@@ -1,5 +1,6 @@
 package com.gujarat.dailylessonplanner;
 
+import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -9,13 +10,21 @@ import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
 
+import androidx.activity.result.ActivityResult;
 import androidx.core.content.FileProvider;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.google.android.gms.auth.api.signin.GoogleSignIn;
+import com.google.android.gms.auth.api.signin.GoogleSignInAccount;
+import com.google.android.gms.auth.api.signin.GoogleSignInClient;
+import com.google.android.gms.auth.api.signin.GoogleSignInOptions;
+import com.google.android.gms.common.api.ApiException;
+import com.google.android.gms.tasks.Task;
 
 import java.io.BufferedInputStream;
 import java.io.File;
@@ -90,6 +99,100 @@ public class AppUpdaterPlugin extends Plugin {
         } catch (Exception e) {
             call.reject("Failed to open browser: " + e.getMessage());
         }
+    }
+
+    @PluginMethod
+    public void nativeGoogleSignIn(PluginCall call) {
+        String serverClientId = call.getString("serverClientId", "");
+        if (serverClientId == null || serverClientId.trim().isEmpty()) {
+            call.reject("Missing serverClientId for Google Sign-In", "MISSING_CLIENT_ID");
+            return;
+        }
+        final Activity activity = getActivity();
+        if (activity == null) {
+            call.reject("Activity unavailable", "NO_ACTIVITY");
+            return;
+        }
+        final String trimmedClientId = serverClientId.trim();
+        activity.runOnUiThread(() -> {
+            try {
+                GoogleSignInOptions gso = new GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
+                    .requestIdToken(trimmedClientId)
+                    .requestEmail()
+                    .requestProfile()
+                    .build();
+                final GoogleSignInClient client = GoogleSignIn.getClient(activity, gso);
+                // Sign out cached Play Services session so user can pick Teacher or Admin account freely
+                client.signOut().addOnCompleteListener(activity, task -> {
+                    try {
+                        Intent signInIntent = client.getSignInIntent();
+                        startActivityForResult(call, signInIntent, "handleGoogleSignInResult");
+                    } catch (Exception e) {
+                        call.reject("Failed to launch Google Sign-In: " + e.getMessage(), "LAUNCH_FAILED");
+                    }
+                });
+            } catch (Exception e) {
+                call.reject("Google Sign-In init error: " + e.getMessage(), "INIT_FAILED");
+            }
+        });
+    }
+
+    @ActivityCallback
+    private void handleGoogleSignInResult(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        if (result == null || result.getData() == null) {
+            call.reject("Google Sign-In cancelled", "12501");
+            return;
+        }
+        try {
+            Task<GoogleSignInAccount> task = GoogleSignIn.getSignedInAccountFromIntent(result.getData());
+            GoogleSignInAccount account = task.getResult(ApiException.class);
+            if (account == null) {
+                call.reject("No Google account returned", "NO_ACCOUNT");
+                return;
+            }
+            String idToken = account.getIdToken();
+            if (idToken == null || idToken.trim().isEmpty()) {
+                call.reject("Google ID token missing. Check Web OAuth Client ID and SHA-1 in Firebase.", "10");
+                return;
+            }
+            JSObject ret = new JSObject();
+            ret.put("idToken", idToken);
+            ret.put("email", account.getEmail() != null ? account.getEmail() : "");
+            ret.put("displayName", account.getDisplayName() != null ? account.getDisplayName() : "");
+            ret.put("photoUrl", account.getPhotoUrl() != null ? account.getPhotoUrl().toString() : "");
+            call.resolve(ret);
+        } catch (ApiException e) {
+            call.reject("Google Sign-In failed (" + e.getStatusCode() + "): " + e.getMessage(), String.valueOf(e.getStatusCode()));
+        } catch (Exception e) {
+            call.reject("Google Sign-In error: " + e.getMessage(), "UNKNOWN");
+        }
+    }
+
+    @PluginMethod
+    public void nativeGoogleSignOut(PluginCall call) {
+        final Activity activity = getActivity();
+        if (activity == null) {
+            JSObject ret = new JSObject();
+            ret.put("signedOut", true);
+            call.resolve(ret);
+            return;
+        }
+        activity.runOnUiThread(() -> {
+            try {
+                GoogleSignInOptions gso = new GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN).build();
+                GoogleSignInClient client = GoogleSignIn.getClient(activity, gso);
+                client.signOut().addOnCompleteListener(activity, task -> {
+                    JSObject ret = new JSObject();
+                    ret.put("signedOut", true);
+                    call.resolve(ret);
+                });
+            } catch (Exception e) {
+                JSObject ret = new JSObject();
+                ret.put("signedOut", false);
+                call.resolve(ret);
+            }
+        });
     }
 
     private File getUpdatesDir() {

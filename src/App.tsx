@@ -52,11 +52,27 @@ import { AuthPortal } from "./components/AuthPortal";
 import { AdminDashboard } from "./components/AdminDashboard";
 import { DemoActivationCard } from "./components/DemoActivationCard";
 import { PaymentModal } from "./components/PaymentModal";
-import { WeeklyTimetableGenerator } from "./components/WeeklyTimetableGenerator";
 import { MonthlyPlannerModal } from "./components/MonthlyPlannerModal";
 import { EasyMonthWizard } from "./components/EasyMonthWizard";
 import { HomeworkCombobox } from "./components/HomeworkCombobox";
 import { UpdateNotifier } from "./components/UpdateNotifier";
+import {
+  FileText,
+  Moon,
+  Sun,
+  CheckCircle2 as CheckCircleIcon,
+  Circle as CircleIcon,
+  Wand2,
+} from "lucide-react";
+import { TimetableManager } from "./components/TimetableManager";
+import {
+  analyzeWeeklyTimetable,
+  buildRowsFromTimetable,
+  loadConfirmedFreeDays,
+  loadMasterTimetable,
+  saveConfirmedFreeDays,
+  saveMasterTimetable,
+} from "./utils/timetableUtils";
 import { HelpGuideModal } from "./components/HelpGuideModal";
 import {
   EVENT_CATEGORY_LABELS,
@@ -284,9 +300,6 @@ export default function App() {
   // Dynamic syllabus database state, defaults to hardcoded data
   const [LESSON_DATABASE, setLessonDatabase] = useState<DatabaseRow[]>(HARDCODED_LESSON_DATABASE);
 
-  // Show Weekly Timetable Generator modal
-  const [showTimetable, setShowTimetable] = useState(false);
-
   // Show Monthly / Annual Planner Modal (GSEB 2026-27)
   const [showMonthlyModal, setShowMonthlyModal] = useState(false);
 
@@ -452,6 +465,19 @@ export default function App() {
 
   const handleLogout = async () => {
     try {
+      const w = window as unknown as {
+        Capacitor?: {
+          isNativePlatform?: () => boolean;
+          Plugins?: { AppUpdater?: { nativeGoogleSignOut?: () => Promise<unknown> } };
+        };
+      };
+      if (
+        typeof w.Capacitor?.isNativePlatform === "function" &&
+        w.Capacitor.isNativePlatform() &&
+        typeof w.Capacitor.Plugins?.AppUpdater?.nativeGoogleSignOut === "function"
+      ) {
+        await Promise.resolve(w.Capacitor.Plugins.AppUpdater.nativeGoogleSignOut()).catch(() => {});
+      }
       await signOut(auth);
       setLoginIntent("teacher");
       setAdminAccessDeniedMsg(null);
@@ -462,30 +488,44 @@ export default function App() {
     }
   };
 
-  // Master Timetable accessor
-  const getMasterTimetable = (): WeeklyTimetable => {
-    try {
-      const saved = safeStorageGet("lp_master_timetable_v1");
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-          return parsed as WeeklyTimetable;
-        }
-      }
-    } catch (e) {
-      console.error("Failed to load master timetable", e);
+  // Theme state (persisted in localStorage, defaults to crisp light theme)
+  const [isDarkTheme, setIsDarkTheme] = useState<boolean>(() => {
+    return safeStorageGet("lp_theme") === "dark";
+  });
+  useEffect(() => {
+    if (typeof document !== "undefined") {
+      document.documentElement.classList.toggle("dark", isDarkTheme);
     }
-    const gujDays = ["સોમવાર", "મંગળવાર", "બુધવાર", "ગુરુવાર", "શુક્રવાર", "શનિવાર"];
-    const initial: WeeklyTimetable = {};
-    gujDays.forEach((day) => {
-      initial[day] = Array.from({ length: 8 }, (_, i) => ({
-        type: "free",
-        value: "",
-        standard: "9"
-      }));
-    });
-    return initial;
+    safeStorageSet("lp_theme", isDarkTheme ? "dark" : "light");
+  }, [isDarkTheme]);
+
+  // Master weekly timetable + confirmed free days state (gates all planning until full week is set)
+  const [timetable, setTimetable] = useState<WeeklyTimetable>(() => loadMasterTimetable());
+  const [confirmedFreeDays, setConfirmedFreeDays] = useState<string[]>(() => loadConfirmedFreeDays());
+
+  const handleTimetableChange = (next: WeeklyTimetable) => {
+    setTimetable(next);
+    saveMasterTimetable(next);
   };
+
+  const handleConfirmedFreeDaysChange = (next: string[]) => {
+    setConfirmedFreeDays(next);
+    saveConfirmedFreeDays(next);
+  };
+
+  const timetableStatus = useMemo(
+    () => analyzeWeeklyTimetable(timetable, confirmedFreeDays),
+    [timetable, confirmedFreeDays]
+  );
+
+  // Clean 4-tab navigation: plan | timetable | export | settings
+  const [activeTab, setActiveTab] = useState<"plan" | "timetable" | "export" | "settings">(() => {
+    const initialStatus = analyzeWeeklyTimetable(loadMasterTimetable(), loadConfirmedFreeDays());
+    return initialStatus.isWeekComplete ? "plan" : "timetable";
+  });
+
+  // Master Timetable accessor (returns latest state)
+  const getMasterTimetable = (): WeeklyTimetable => timetable;
 
   // Main Metadata States (stored in localStorage for convenience)
   const [meta, setMeta] = useState<LessonPlanMeta>(() => {
@@ -623,13 +663,39 @@ export default function App() {
   const [rangePdfProgress, setRangePdfProgress] = useState({ current: 0, total: 0 });
 
   // Track status message
-  const [statusMsg, setStatusMsg] = useState<{ type: "success" | "error" | "info"; msg: string } | null>({
-    type: "info",
-    msg: "તમારા રોજના ૮ તાસનું આયોજન નીચેના ટેબલમાં કરો. ડેટા ઓટો-ફીલ પણ કરી શકો છો અને સેવ પણ કરી શકો છો!"
-  });
+  const [statusMsg, setStatusMsg] = useState<{ type: "success" | "error" | "info"; msg: string } | null>(null);
 
-  const [activeStep, setActiveStep] = useState<1 | 2 | 3>(1);
   const [openAidIndex, setOpenAidIndex] = useState<number | null>(null);
+
+  // Bridge helper so child step components seamlessly navigate between the 4 logical tabs
+  const setActiveStep = (step: number) => {
+    if (step === 1) setActiveTab("settings");
+    else if (step === 2) setActiveTab("plan");
+    else if (step === 3) setActiveTab("export");
+  };
+
+  // Auto-fill current day's 8 periods directly from weekly timetable
+  const fillCurrentDayFromTimetable = (targetDayOverride?: string) => {
+    const dayName = targetDayOverride || meta.dayOfWeek || getGujaratiDay(meta.date);
+    if (!timetableStatus.isWeekComplete) {
+      setActiveTab("timetable");
+      setStatusMsg({
+        type: "info",
+        msg: "પહેલા આખા અઠવાડિયાનું ટાઇમ-ટેબલ સેટ કરો, પછી આયોજન આપમેળે ભરાશે.",
+      });
+      return;
+    }
+    const generatedRows = buildRowsFromTimetable(timetable, dayName, effectiveTeacherSubjects);
+    setRows(generatedRows);
+    const filledCount = generatedRows.filter((r) => !!r.subject).length;
+    setStatusMsg({
+      type: filledCount > 0 ? "success" : "info",
+      msg:
+        filledCount > 0
+          ? `${dayName} ના ટાઇમ-ટેબલ મુજબ ${filledCount} તાસ ભરાઈ ગયા છે. હવે પાઠ અને મુદ્દો પસંદ કરો.`
+          : `${dayName} માટે ટાઇમ-ટેબલમાં કોઈ વિષય તાસ સેટ નથી.`,
+    });
+  };
 
   // Save active lesson plan to lists
   const saveCurrentPlan = () => {
@@ -879,59 +945,36 @@ export default function App() {
   // Reference to A4 Print Div
   const printAreaRef = useRef<HTMLDivElement>(null);
 
-  // Update Gujarati Day of Week automatically when Date changes
+  // Update Gujarati Day of Week automatically when Date changes, and auto-fill empty rows from complete timetable
   useEffect(() => {
     const calculatedDay = getGujaratiDay(meta.date);
-    setMeta(prev => ({
+    setMeta((prev) => ({
       ...prev,
-      dayOfWeek: calculatedDay
+      dayOfWeek: calculatedDay,
     }));
-  }, [meta.date]);
+    if (timetableStatus.isWeekComplete && calculatedDay) {
+      const hasSaved = savedPlans.some((p) => p.date === meta.date);
+      if (!hasSaved) {
+        setRows((prevRows) => {
+          if (hasAnyTeachingContent(prevRows)) return prevRows;
+          return buildRowsFromTimetable(timetable, calculatedDay, effectiveTeacherSubjects);
+        });
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [meta.date, timetableStatus.isWeekComplete]);
 
   // Handle meta text inputs
   const handleMetaChange = (field: keyof LessonPlanMeta, value: string) => {
-    setMeta(prev => ({
+    setMeta((prev) => ({
       ...prev,
-      [field]: value
+      [field]: value,
     }));
     if (field === "teacherName") {
       safeStorageSet("lp_user_name", value);
     } else if (field === "schoolName") {
       safeStorageSet("lp_school_name", value);
     }
-  };
-
-  // Pre-populate sample entries strictly from allowed (unlocked/demo) subjects
-  const autoFillSampleData = () => {
-    const allowedSet = new Set(effectiveTeacherSubjects);
-    const matchingDb = LESSON_DATABASE.filter((item) => allowedSet.has(item.Subject));
-    if (matchingDb.length === 0) {
-      setStatusMsg({
-        type: "info",
-        msg: "તમારા અનલોક કરેલા વિષય માટે ઓટો-સેમ્પલ ડેટા હાલમાં ઉપલબ્ધ નથી — તમે 'જાતે લખો' મોડથી આયોજન ભરી શકો છો."
-      });
-      return;
-    }
-    const updatedRows = rows.map((row, i) => {
-      const csvItem = matchingDb[i % matchingDb.length];
-      return {
-        ...row,
-        standard: csvItem.Standard || "9",
-        subject: csvItem.Subject,
-        chapter: csvItem.Chapter,
-        topic: csvItem.Topic,
-        learningOutcome: csvItem.Learning_Outcome,
-        teachingAid: csvItem.Teaching_Aid,
-        homework: csvItem.Homework,
-        teachingTime: csvItem.Teaching_Time || "",
-        isManualMode: false
-      };
-    });
-    setRows(updatedRows);
-    setStatusMsg({
-      type: "success",
-      msg: `તમારા વિષય મુજબ 8 તાસનું નમૂના આયોજન સફળતાપૂર્વક લોડ કરવામાં આવ્યું છે!`
-    });
   };
 
   // Reset/Clear everything
@@ -1257,10 +1300,35 @@ export default function App() {
     );
   }
 
+  const navItems: Array<{
+    id: "plan" | "timetable" | "export" | "settings";
+    label: string;
+    icon: React.FC<{ className?: string }>;
+    badge?: boolean;
+  }> = [
+    { id: "plan", label: "આયોજન", icon: ClipboardList },
+    { id: "timetable", label: "ટાઇમ-ટેબલ", icon: Clock, badge: !timetableStatus.isWeekComplete },
+    { id: "export", label: "PDF & સેવ", icon: FileText },
+    { id: "settings", label: "પ્રોફાઇલ", icon: Settings },
+  ];
+
+  const handleOpenPlanningTool = (tool: "easy_month" | "monthly") => {
+    if (!timetableStatus.isWeekComplete) {
+      setActiveTab("timetable");
+      setStatusMsg({
+        type: "info",
+        msg: "આયોજન શરૂ કરતા પહેલા આખા અઠવાડિયાનું ટાઇમ-ટેબલ (સોમ થી શનિ) પૂર્ણ કરો.",
+      });
+      return;
+    }
+    if (tool === "easy_month") setShowEasyMonthWizard(true);
+    else setShowMonthlyModal(true);
+  };
+
   return (
-    <div 
+    <div
       data-print-scope={printScope}
-      className="min-h-screen bg-slate-50 text-slate-800 pb-16 safe-bottom outline-none font-sans antialiased selection:bg-indigo-100"
+      className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 pb-24 md:pb-12 outline-none font-sans antialiased selection:bg-indigo-100 dark:selection:bg-indigo-900"
     >
       <UpdateNotifier />
 
@@ -1273,115 +1341,95 @@ export default function App() {
         schoolName={meta.schoolName}
         unlockedSubjects={access.unlockedSubjects}
       />
-      
-      {/* Premium Elegant Header Banner */}
-      <header className="bg-gradient-to-r from-blue-700 via-indigo-800 to-indigo-900 border-b border-indigo-700 shadow-lg text-white safe-top no-print">
-        <div className="max-w-7xl mx-auto px-3 sm:px-4 lg:px-6 py-4 sm:py-6 md:py-7 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
-          <div className="flex items-center gap-3 sm:gap-4 w-full lg:w-auto">
-            <div className="p-2.5 sm:p-3 bg-white/10 rounded-2xl backdrop-blur-md shadow-inner border border-white/20 shrink-0">
-              <ClipboardList className="w-6 h-6 sm:w-8 sm:h-8 text-amber-300" />
+
+      {/* Compact Single-Row Top Header (<= 60px, calm & Android-optimized) */}
+      <header className="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 safe-top no-print">
+        <div className="max-w-7xl mx-auto px-3 sm:px-5 h-14 flex items-center justify-between gap-3">
+          {/* Brand */}
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
+              <ClipboardList className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <span className="text-[11px] sm:text-xs uppercase tracking-wider text-indigo-200 font-bold block mb-0.5 truncate">શિક્ષક શૈક્ષણિક સહાયક • {meta.teacherName || firebaseUser.displayName || "ગુજરાત શિક્ષક મિત્ર"}</span>
-              <h1 className="text-xl sm:text-2xl md:text-3xl font-extrabold tracking-tight font-display mb-0.5">દૈનિક આયોજન પોથી</h1>
-              <p className="text-[11px] sm:text-xs md:text-sm text-indigo-100/90 font-medium font-sans truncate flex items-center gap-2 flex-wrap">
-                <span className="truncate">{firebaseUser.email}</span>
-                <button
-                  type="button"
-                  onClick={() => window.dispatchEvent(new CustomEvent("app:check-update"))}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/15 hover:bg-white/25 text-amber-200 text-[10px] sm:text-[11px] font-bold cursor-pointer transition shrink-0"
-                  title="અપડેટ તપાસો"
-                >
-                  v{import.meta.env.VITE_APP_VERSION || "1.0.0"} • અપડેટ તપાસો
-                </button>
+              <h1 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-slate-100 font-display leading-tight truncate">
+                દૈનિક આયોજન પોથી
+              </h1>
+              <p className="text-[10.5px] text-slate-500 dark:text-slate-400 truncate leading-tight">
+                {meta.teacherName || firebaseUser.displayName || "શિક્ષક મિત્ર"}
               </p>
             </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:flex lg:flex-wrap items-stretch lg:items-center gap-2 sm:gap-2.5 w-full lg:w-auto">
-            <button
-              onClick={() => setShowEasyMonthWizard(true)}
-              className="flex items-center justify-center gap-2 px-3 sm:px-4 py-2.5 bg-gradient-to-r from-purple-500 to-fuchsia-500 hover:from-purple-400 hover:to-fuchsia-400 text-white font-black rounded-xl shadow-lg border border-purple-300/60 transition-all duration-200 text-xs sm:text-sm active:scale-95 cursor-pointer ring-2 ring-purple-300/30"
-            >
-              <Sparkles className="w-4 h-4 text-amber-200 shrink-0" />
-              ૧ મહિનાનું સરળ આયોજન
-            </button>
+          {/* Desktop 4-Tab Primary Navigation */}
+          <nav className="hidden md:flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  className={`relative px-3.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap min-h-[36px] ${
+                    isActive
+                      ? "bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-xs"
+                      : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100"
+                  }`}
+                >
+                  <Icon className="w-4 h-4 shrink-0" />
+                  {item.label}
+                  {item.badge && (
+                    <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
+                  )}
+                </button>
+              );
+            })}
+          </nav>
 
-            <button
-              onClick={() => setShowMonthlyModal(true)}
-              className="flex items-center justify-center gap-2 px-3 sm:px-4 py-2.5 bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-slate-950 font-black rounded-xl shadow-lg border border-amber-300/60 transition-all duration-200 text-xs sm:text-sm active:scale-95 cursor-pointer ring-2 ring-amber-400/30"
-            >
-              <CalendarRange className="w-4 h-4 text-slate-950 shrink-0" />
-              માસવાર આયોજન 📅
-            </button>
-
-            <button
-              onClick={() => setShowTimetable(prev => !prev)}
-              className="flex items-center justify-center gap-2 px-3 sm:px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold rounded-xl shadow-md border border-indigo-500/30 transition-all duration-200 text-xs sm:text-sm active:scale-95 cursor-pointer"
-            >
-              <Clock className="w-4 h-4 text-amber-300 animate-pulse shrink-0" />
-              ટાઇમ ટેબલ ⚡
-            </button>
-
-            <button
-              onClick={autoFillSampleData}
-              className="flex items-center justify-center gap-2 px-3 sm:px-4 py-2.5 bg-white/10 hover:bg-white/20 text-white font-bold rounded-xl shadow-md border border-white/20 transition-all duration-200 text-xs sm:text-sm active:scale-95 cursor-pointer"
-            >
-              <Sparkles className="w-4 h-4 fill-current text-amber-300 shrink-0" />
-              નમૂનો ભરો
-            </button>
-
-            <button
-              onClick={() => setShowHelpGuide(true)}
-              className="flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2.5 bg-emerald-500/90 hover:bg-emerald-400 text-slate-950 font-black rounded-xl shadow-md border border-emerald-300/50 transition-all duration-200 text-xs sm:text-sm active:scale-95 cursor-pointer"
-            >
-              <HelpCircle className="w-4 h-4 shrink-0" />
-              મદદ
-            </button>
-
-            {!isAdmin && access.lockedSubjects.length > 0 && (
-              <button
-                onClick={() => setShowPaymentModal(true)}
-                className="flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2.5 bg-rose-500 hover:bg-rose-400 text-white font-black rounded-xl shadow-md border border-rose-300/50 transition-all duration-200 text-xs sm:text-sm active:scale-95 cursor-pointer"
-              >
-                <QrCode className="w-4 h-4 shrink-0" />
-                અનલોક (₹{SUBJECT_PRICE_INR})
-              </button>
-            )}
-
+          {/* Minimal Right Controls */}
+          <div className="flex items-center gap-1.5 shrink-0">
             {isAdmin && (
               <button
+                type="button"
                 onClick={() => setShowAdminPanel(true)}
-                className="flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2.5 bg-amber-300 hover:bg-amber-200 text-indigo-950 font-black rounded-xl shadow-md border border-white/40 transition-all duration-200 text-xs sm:text-sm active:scale-95 cursor-pointer"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[38px] rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-800 text-xs font-bold cursor-pointer whitespace-nowrap"
               >
                 <ShieldCheck className="w-4 h-4 shrink-0" />
-                એડમિન પેનલ
+                <span className="hidden sm:inline">એડમિન</span>
               </button>
             )}
-
+            {!isAdmin && access.lockedSubjects.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowPaymentModal(true)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[38px] rounded-xl bg-amber-50 dark:bg-amber-950/50 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-700 text-xs font-extrabold cursor-pointer whitespace-nowrap tabular-nums"
+              >
+                <QrCode className="w-3.5 h-3.5 shrink-0" />
+                ₹{SUBJECT_PRICE_INR}
+              </button>
+            )}
             <button
-              onClick={handleLogout}
-              className="flex items-center justify-center gap-1.5 px-3 py-2.5 bg-white/10 hover:bg-white/20 text-indigo-100 font-bold rounded-xl border border-white/20 transition-all duration-200 text-xs sm:text-sm active:scale-95 cursor-pointer"
-              title="લોગઆઉટ કરો"
+              type="button"
+              onClick={() => setIsDarkTheme((prev) => !prev)}
+              aria-label={isDarkTheme ? "લાઇટ મોડ" : "ડાર્ક મોડ"}
+              className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center justify-center cursor-pointer hover:bg-slate-200 dark:hover:bg-slate-700 transition"
             >
-              <LogOut className="w-4 h-4 shrink-0" />
-              લોગઆઉટ
+              {isDarkTheme ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
             </button>
           </div>
         </div>
 
-        {/* Active Demo Banner */}
+        {/* Active Demo Strip (only when on 7-day demo) */}
         {!isAdmin && access.isDemoOnlyMode && (
-          <div className="bg-amber-400 text-slate-950 px-4 py-2 text-xs font-extrabold flex flex-wrap items-center justify-center gap-2 border-t border-amber-300">
-            <Lock className="w-3.5 h-3.5 shrink-0" />
+          <div className="bg-amber-100 dark:bg-amber-950/70 text-amber-950 dark:text-amber-200 px-3 py-1.5 text-[11px] font-bold flex flex-wrap items-center justify-center gap-2 border-t border-amber-200 dark:border-amber-800">
+            <Lock className="w-3 h-3 shrink-0" />
             <span>
-              ફ્રી ડેમો ચાલુ છે: <strong>{access.demoSubject}</strong> •{" "}
-              <strong>{access.demoDaysRemaining} દિવસ બાકી</strong> (મહત્તમ ૧ અઠવાડિયું અને ૧ વિષય)
+              ડેમો: <strong>{access.demoSubject}</strong> • {access.demoDaysRemaining} દિવસ બાકી
             </span>
             <button
               type="button"
               onClick={() => setShowPaymentModal(true)}
-              className="px-2.5 py-0.5 rounded-full bg-indigo-950 text-amber-300 text-[11px] font-black cursor-pointer hover:bg-indigo-900"
+              className="underline font-extrabold cursor-pointer"
             >
               ₹{SUBJECT_PRICE_INR} થી અનલોક કરો
             </button>
@@ -1390,13 +1438,13 @@ export default function App() {
       </header>
 
       {/* Main Content Area */}
-      <main className="max-w-7xl mx-auto px-4 mt-6">
+      <main className="max-w-7xl mx-auto px-3 sm:px-5 mt-4 sm:mt-6">
         <HelpGuideModal
           isOpen={showHelpGuide}
           onClose={() => setShowHelpGuide(false)}
         />
-        
-        {/* Easy 1-Month Guided Wizard (Partial % chapter selection + skip notes + auto-adjust) */}
+
+        {/* Easy 1-Month Guided Wizard */}
         <EasyMonthWizard
           isOpen={showEasyMonthWizard}
           onClose={() => setShowEasyMonthWizard(false)}
@@ -1407,26 +1455,26 @@ export default function App() {
           timetable={getMasterTimetable()}
           demoMaxDays={access.isDemoOnlyMode ? DEMO_DAYS : undefined}
           onPlansGenerated={(generatedPlans, summaryMsg) => {
-            setSavedPlans(prev => {
+            setSavedPlans((prev) => {
               const datesMap = new Map<string, SavedLessonPlan>();
-              prev.forEach(p => datesMap.set(p.date, p));
-              generatedPlans.forEach(p => datesMap.set(p.date, p));
+              prev.forEach((p) => datesMap.set(p.date, p));
+              generatedPlans.forEach((p) => datesMap.set(p.date, p));
               return Array.from(datesMap.values()).sort((a, b) => b.date.localeCompare(a.date));
             });
             if (generatedPlans.length > 0) {
               setRangeStartDate(generatedPlans[0].date);
               setRangeEndDate(generatedPlans[generatedPlans.length - 1].date);
-              const firstTeaching = generatedPlans.find(p => !p.specialEvent) || generatedPlans[0];
+              const firstTeaching = generatedPlans.find((p) => !p.specialEvent) || generatedPlans[0];
               setMeta({ ...firstTeaching.meta });
-              setRows(firstTeaching.rows.map(r => ({ ...r })));
+              setRows(firstTeaching.rows.map((r) => ({ ...r })));
             }
             setStatusMsg({ type: "success", msg: summaryMsg });
-            setActiveStep(3);
+            setActiveTab("export");
           }}
         />
 
-        {/* Monthly & Annual Planner Modal (GSEB Std 9 & 10 Maths/Science with Holidays & CL Popup) */}
-        <MonthlyPlannerModal 
+        {/* Monthly & Annual Planner Modal */}
+        <MonthlyPlannerModal
           isOpen={showMonthlyModal}
           onClose={() => setShowMonthlyModal(false)}
           userSubjects={effectiveTeacherSubjects}
@@ -1434,187 +1482,188 @@ export default function App() {
           timetable={getMasterTimetable()}
           demoMaxDays={access.isDemoOnlyMode ? DEMO_DAYS : undefined}
           onPlansGenerated={(generatedPlans) => {
-            setSavedPlans(prev => {
+            setSavedPlans((prev) => {
               const datesMap = new Map<string, SavedLessonPlan>();
-              prev.forEach(p => datesMap.set(p.date, p));
-              generatedPlans.forEach(p => datesMap.set(p.date, p));
+              prev.forEach((p) => datesMap.set(p.date, p));
+              generatedPlans.forEach((p) => datesMap.set(p.date, p));
               return Array.from(datesMap.values()).sort((a, b) => b.date.localeCompare(a.date));
             });
             setStatusMsg({
               type: "success",
-              msg: `અભિનંદન! સત્તાવાર માસવાર આયોજન (૨૦૨૬-૨૭) અનુસાર ${generatedPlans.length} દિવસોનું આયોજન પત્રક સફળતાપૂર્વક તૈયાર થઈ ગયું છે! નીચે ઇતિહાસમાં જોઈ શકો છો. 🚀`
+              msg: `માસવાર આયોજન મુજબ ${generatedPlans.length} દિવસોનું આયોજન તૈયાર થઈ ગયું છે.`,
             });
             setShowMonthlyModal(false);
+            setActiveTab("export");
           }}
         />
 
-        {showTimetable && (
-          <WeeklyTimetableGenerator 
-            userSubjects={effectiveTeacherSubjects}
-            subjectDatabase={LESSON_DATABASE}
-            demoMaxDays={access.isDemoOnlyMode ? DEMO_DAYS : undefined}
-            onGenerationComplete={(generatedPlans) => {
-              setSavedPlans(prev => {
-                const datesMap = new Map<string, SavedLessonPlan>();
-                prev.forEach(p => datesMap.set(p.date, p));
-                generatedPlans.forEach(p => datesMap.set(p.date, p));
-                return Array.from(datesMap.values()).sort((a, b) => b.date.localeCompare(a.date));
-              });
-              setStatusMsg({
-                type: "success",
-                msg: "અભિનંદન! ટાઇમ ટેબલ અનુસાર આખા સમયગાળાનું આયોજન પત્રક ૧-ક્લિકમાં સફળતાપૂર્વક જનરેટ થઈ ગયું છે અને ક્લાઉડમાં સેવ કરાયેલું છે. 🚀"
-              });
-              setShowTimetable(false);
-            }}
-            onClose={() => setShowTimetable(false)}
-          />
-        )}
-        
         {/* Status Message Panel */}
         {statusMsg && (
-          <motion.div 
-            initial={{ opacity: 0, y: -10 }}
+          <motion.div
+            initial={{ opacity: 0, y: -6 }}
             animate={{ opacity: 1, y: 0 }}
-            className={`p-4 rounded-xl mb-6 shadow-sm flex items-start gap-3 border no-print ${
-              statusMsg.type === "success" 
-                ? "bg-emerald-50 border-emerald-200 text-emerald-800" 
-                : statusMsg.type === "error" 
-                ? "bg-rose-50 border-rose-200 text-rose-800" 
-                : "bg-blue-50 border-blue-200 text-blue-800"
+            className={`p-3.5 rounded-xl mb-4 flex items-start gap-2.5 border no-print ${
+              statusMsg.type === "success"
+                ? "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200"
+                : statusMsg.type === "error"
+                ? "bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-900 dark:text-rose-200"
+                : "bg-indigo-50 dark:bg-indigo-950/40 border-indigo-200 dark:border-indigo-800 text-indigo-900 dark:text-indigo-200"
             }`}
           >
-            {statusMsg.type === "success" && <CheckCircle2 className="w-5 h-5 mt-0.5 shrink-0 text-emerald-600" />}
-            {statusMsg.type === "error" && <AlertCircle className="w-5 h-5 mt-0.5 shrink-0 text-rose-600" />}
-            {statusMsg.type === "info" && <Info className="w-5 h-5 mt-0.5 shrink-0 text-blue-600" />}
-            <div>
-              <p className="text-sm font-semibold">{statusMsg.msg}</p>
-            </div>
-            <button 
+            {statusMsg.type === "success" && (
+              <CheckCircle2 className="w-4.5 h-4.5 mt-0.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            )}
+            {statusMsg.type === "error" && (
+              <AlertCircle className="w-4.5 h-4.5 mt-0.5 shrink-0 text-rose-600 dark:text-rose-400" />
+            )}
+            {statusMsg.type === "info" && (
+              <Info className="w-4.5 h-4.5 mt-0.5 shrink-0 text-indigo-600 dark:text-indigo-400" />
+            )}
+            <p className="text-xs sm:text-sm font-semibold flex-1 leading-relaxed">{statusMsg.msg}</p>
+            <button
+              type="button"
               onClick={() => setStatusMsg(null)}
-              className="ml-auto text-xs hover:underline font-bold opacity-70"
+              className="text-xs font-bold opacity-75 hover:opacity-100 cursor-pointer shrink-0 px-1"
             >
-              બંધ કરો
+              બંધ
             </button>
           </motion.div>
         )}
 
-        {/* Step Guide Progress Header */}
-        <div className="mb-8 max-w-3xl mx-auto no-print">
-          <div className="flex items-center justify-between relative bg-white border border-slate-200/80 p-4 rounded-2xl shadow-sm text-right">
-            {/* Step 1 Button */}
-            <button
-              onClick={() => setActiveStep(1)}
-              className="flex items-center gap-2 group focus:outline-none cursor-pointer"
-            >
-              <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-sm transition-all duration-200 ${
-                activeStep === 1 
-                  ? "bg-indigo-600 text-white shadow-md ring-4 ring-indigo-150 scale-105" 
-                  : "bg-indigo-100 text-indigo-700 font-extrabold"
-              }`}>
-                ૧
-              </div>
-              <span className={`text-[11px] sm:text-xs md:text-sm font-extrabold transition-all duration-200 ${
-                activeStep === 1 ? "text-indigo-950" : "text-slate-400 group-hover:text-slate-600"
-              }`}>
-                તમારી માહિતી
-              </span>
-            </button>
-
-            {/* Line connector */}
-            <div className="flex-1 mx-2 sm:mx-3 h-0.5 bg-slate-200" />
-
-            {/* Step 2 Button */}
-            <button
-              disabled={activeStep < 1}
-              onClick={() => setActiveStep(2)}
-              className="flex items-center gap-2 group focus:outline-none cursor-pointer"
-            >
-              <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-sm transition-all duration-200 ${
-                activeStep === 2 
-                  ? "bg-indigo-600 text-white shadow-md ring-4 ring-indigo-150 scale-105" 
-                  : activeStep > 2
-                  ? "bg-indigo-100 text-indigo-700 font-extrabold"
-                  : "bg-white text-slate-400 border border-slate-200 hover:border-slate-300"
-              }`}>
-                ૨
-              </div>
-              <span className={`text-[11px] sm:text-xs md:text-sm font-extrabold transition-all duration-200 ${
-                activeStep === 2 ? "text-indigo-950" : "text-slate-400 group-hover:text-slate-600"
-              }`}>
-                આજનું આયોજન
-              </span>
-            </button>
-
-            {/* Line connector */}
-            <div className="flex-1 mx-2 sm:mx-3 h-0.5 bg-slate-200" />
-
-            {/* Step 3 Button */}
-            <button
-              disabled={activeStep < 2}
-              onClick={() => setActiveStep(3)}
-              className="flex items-center gap-2 group focus:outline-none cursor-pointer"
-            >
-              <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-sm transition-all duration-200 ${
-                activeStep === 3 
-                  ? "bg-indigo-600 text-white shadow-md ring-4 ring-indigo-150 scale-105" 
-                  : "bg-white text-slate-400 border border-slate-200 hover:border-slate-300"
-              }`}>
-                ૩
-              </div>
-              <span className={`text-[11px] sm:text-xs md:text-sm font-extrabold transition-all duration-200 ${
-                activeStep === 3 ? "text-indigo-950" : "text-slate-400 group-hover:text-slate-600"
-              }`}>
-                જુઓ &amp; PDF લો
-              </span>
-            </button>
-          </div>
-        </div>
-
-        {/* Dynamic Wizard Step Content Render */}
+        {/* Active 4-Tab Content */}
         <div className={printScope === "range" ? "no-print" : ""}>
-          {activeStep === 1 && (
-            <StepOneProfile
-              meta={meta}
-              handleMetaChange={handleMetaChange}
-              subjectsList={SUBJECTS}
-              selectedTeacherSubjects={effectiveTeacherSubjects}
-              toggleTeacherSubject={toggleTeacherSubject}
-              setActiveStep={setActiveStep}
-              isLocked={false}
-              lockedSubjects={access.lockedSubjects}
-              onLockedSubjectClick={() => setShowPaymentModal(true)}
+          {/* TAB 1: Unified Planning Hub (Gated behind complete weekly timetable) */}
+          {activeTab === "plan" && (
+            !timetableStatus.isWeekComplete ? (
+              <div className="max-w-2xl mx-auto bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 p-5 sm:p-7 space-y-5 no-print">
+                <div className="flex items-start gap-3">
+                  <div className="w-11 h-11 rounded-2xl bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0">
+                    <Clock className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-slate-100 font-display">
+                      પહેલા સાપ્તાહિક ટાઇમ-ટેબલ સેટ કરો
+                    </h2>
+                    <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-1 leading-relaxed">
+                      દૈનિક, ૧ મહિનાનું સરળ કે માસવાર આયોજન બનાવતા પહેલા સોમવાર થી શનિવાર સુધીનું આખા અઠવાડિયાનું ટાઇમ-ટેબલ સેટ કરવું જરૂરી છે.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                  {timetableStatus.days.map((d) => (
+                    <div
+                      key={d.day}
+                      className={`p-2.5 rounded-xl border text-center text-xs font-bold flex flex-col items-center gap-1 ${
+                        d.isDone
+                          ? "bg-emerald-50 dark:bg-emerald-950/35 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200"
+                          : "bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400"
+                      }`}
+                    >
+                      {d.isDone ? (
+                        <CheckCircleIcon className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                      ) : (
+                        <CircleIcon className="w-4 h-4 text-slate-400" />
+                      )}
+                      <span>{d.shortLabel}</span>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+                  <span className="text-xs font-bold text-slate-600 dark:text-slate-400 tabular-nums">
+                    પૂર્ણ: {timetableStatus.completedDaysCount}/{timetableStatus.totalWorkingDays} દિવસ
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("timetable")}
+                    className="w-full sm:w-auto min-h-[46px] px-6 bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold rounded-xl text-sm flex items-center justify-center gap-2 cursor-pointer transition whitespace-nowrap"
+                  >
+                    ટાઇમ-ટેબલ સેટ કરો
+                    <ArrowRight className="w-4 h-4 shrink-0" />
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {/* Unified Planning Generators Bar (All planning tools in ONE place) */}
+                <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print">
+                  <div>
+                    <h2 className="text-sm font-extrabold text-slate-900 dark:text-slate-100 font-display">
+                      એકસાથે આયોજન બનાવો (ટાઇમ-ટેબલ મુજબ)
+                    </h2>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                      ટાઇમ-ટેબલ તૈયાર: {timetableStatus.totalAssignedSlots} તાસ • ૬/૬ દિવસ
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 w-full sm:w-auto">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenPlanningTool("easy_month")}
+                      className="min-h-[44px] px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition whitespace-nowrap"
+                    >
+                      <Wand2 className="w-4 h-4 shrink-0" />
+                      ૧ મહિનાનું સરળ આયોજન
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenPlanningTool("monthly")}
+                      className="min-h-[44px] px-4 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition whitespace-nowrap"
+                    >
+                      <CalendarRange className="w-4 h-4 shrink-0 text-indigo-600 dark:text-indigo-400" />
+                      માસવાર / વાર્ષિક આયોજન
+                    </button>
+                  </div>
+                </div>
+
+                {/* Daily 8-Period Planner */}
+                <StepTwoPlanner
+                  meta={meta}
+                  handleMetaChange={handleMetaChange}
+                  rows={rows}
+                  updateRowField={updateRowField}
+                  toggleManualMode={toggleRowMode}
+                  handleSubjectChange={handleSubjectChange}
+                  handleChapterChange={handleChapterChange}
+                  handleTopicChange={handleTopicChange}
+                  selectedTeacherSubjects={effectiveTeacherSubjects}
+                  clearAllRows={clearAllRows}
+                  saveCurrentPlan={saveCurrentPlan}
+                  setActiveStep={setActiveStep}
+                  LESSON_DATABASE={LESSON_DATABASE}
+                  STANDARDS={STANDARDS}
+                  TEACHING_AIDS={TEACHING_AIDS}
+                  openAidIndex={openAidIndex}
+                  setOpenAidIndex={setOpenAidIndex}
+                  onFillFromTimetable={() => fillCurrentDayFromTimetable()}
+                  onMarkTraining={handleMarkTrainingAndShift}
+                  currentSkipNotes={sanitizeStringArray(savedPlans.find((p) => p.date === meta.date)?.previousSkipNotes)}
+                />
+              </div>
+            )
+          )}
+
+          {/* TAB 2: Dedicated Inline Full-Week Timetable Manager */}
+          {activeTab === "timetable" && (
+            <TimetableManager
+              timetable={timetable}
+              confirmedFreeDays={confirmedFreeDays}
+              onTimetableChange={handleTimetableChange}
+              onConfirmedFreeDaysChange={handleConfirmedFreeDaysChange}
+              availableSubjects={effectiveTeacherSubjects}
+              standards={STANDARDS}
+              onProceedToPlanning={() => {
+                setActiveTab("plan");
+                if (!hasAnyTeachingContent(rows)) {
+                  fillCurrentDayFromTimetable(meta.dayOfWeek || getGujaratiDay(meta.date));
+                }
+              }}
+              onShowNotice={setStatusMsg}
             />
           )}
 
-          {activeStep === 2 && (
-            <StepTwoPlanner
-              meta={meta}
-              handleMetaChange={handleMetaChange}
-              rows={rows}
-              updateRowField={updateRowField}
-              toggleManualMode={toggleRowMode}
-              handleSubjectChange={handleSubjectChange}
-              handleChapterChange={handleChapterChange}
-              handleTopicChange={handleTopicChange}
-              selectedTeacherSubjects={effectiveTeacherSubjects}
-              autoFillSampleData={autoFillSampleData}
-              clearAllRows={clearAllRows}
-              saveCurrentPlan={saveCurrentPlan}
-              setActiveStep={setActiveStep}
-              LESSON_DATABASE={LESSON_DATABASE}
-              STANDARDS={STANDARDS}
-              TEACHING_AIDS={TEACHING_AIDS}
-              openAidIndex={openAidIndex}
-              setOpenAidIndex={setOpenAidIndex}
-              onOpenMonthlyModal={() => setShowMonthlyModal(true)}
-              onOpenEasyMonthWizard={() => setShowEasyMonthWizard(true)}
-              onOpenTimetable={() => setShowTimetable(true)}
-              onMarkTraining={handleMarkTrainingAndShift}
-              currentSkipNotes={sanitizeStringArray(savedPlans.find(p => p.date === meta.date)?.previousSkipNotes)}
-            />
-          )}
-
-          {activeStep === 3 && (
+          {/* TAB 3: Saved Plans, Preview, PDF & Print */}
+          {activeTab === "export" && (
             <StepThreeExport
               meta={meta}
               rows={rows}
@@ -1637,818 +1686,60 @@ export default function App() {
               setStatusMsg={setStatusMsg}
             />
           )}
+
+          {/* TAB 4: Teacher Profile, Subjects & App Settings */}
+          {activeTab === "settings" && (
+            <StepOneProfile
+              meta={meta}
+              handleMetaChange={handleMetaChange}
+              subjectsList={SUBJECTS}
+              selectedTeacherSubjects={effectiveTeacherSubjects}
+              toggleTeacherSubject={toggleTeacherSubject}
+              isLocked={false}
+              lockedSubjects={access.lockedSubjects}
+              onLockedSubjectClick={() => setShowPaymentModal(true)}
+              userEmail={firebaseUser.email}
+              isDarkTheme={isDarkTheme}
+              onToggleTheme={() => setIsDarkTheme((prev) => !prev)}
+              onCheckUpdate={() => window.dispatchEvent(new CustomEvent("app:check-update"))}
+              onOpenHelp={() => setShowHelpGuide(true)}
+              onOpenPayment={() => setShowPaymentModal(true)}
+              isAdmin={isAdmin}
+              onOpenAdmin={() => setShowAdminPanel(true)}
+              onLogout={handleLogout}
+            />
+          )}
         </div>
 
-        {/* Hidden Container for old unneeded grid layout to satisfy compilation and variables references */}
-        <div className="hidden" style={{ display: "none" }}>
-          {/* Outer Split Layout: Form on Left (Interactive Panel), A4 Paper Preview on Right */}
-          <div className={`grid grid-cols-1 lg:grid-cols-12 gap-8 items-start ${printScope === "range" ? "no-print" : ""}`}>
-            
-            {/* Interactive Lesson Plan Form Sheet (Left 7 Cols on lg) */}
-            <section className="lg:col-span-12 xl:col-span-7 bg-white p-5 md:p-6 rounded-2xl shadow-md border border-slate-200 no-print">
-              
-              {/* Form Section Header */}
-              <div className="border-b border-slate-100 pb-4 mb-6">
-                <h2 className="text-lg font-bold text-slate-800 flex items-center gap-2 font-display">
-                  <span className="w-1.5 h-6 bg-indigo-600 rounded-full inline-block"></span>
-                  દૈનિક આયોજન વિગતો (તારીખ અને શાળા વિગત સહિત)
-                </h2>
-              </div>
-
-              {/* School & Teacher Metadata Inputs Grid */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-8">
-              <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200/80">
-                <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">શાળાનું નામ</label>
-                <div className="relative">
-                  <SchoolIcon className="absolute left-3 top-2.5 text-slate-400 w-4 h-4" />
-                  <input
-                    type="text"
-                    value={meta.schoolName}
-                    onChange={(e) => handleMetaChange("schoolName", e.target.value)}
-                    placeholder="શાળાનું નામ અહીં લખો..."
-                    className="w-full bg-white border border-slate-200 rounded-lg pl-9 pr-3 py-2 text-sm focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 font-medium transition"
-                  />
-                </div>
-              </div>
-
-              <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200/80">
-                <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">શિક્ષકનું નામ</label>
-                <div className="relative">
-                  <UserIcon className="absolute left-3 top-2.5 text-slate-400 w-4 h-4" />
-                  <input
-                    type="text"
-                    value={meta.teacherName}
-                    onChange={(e) => handleMetaChange("teacherName", e.target.value)}
-                    placeholder="તમારું આખું નામ અહીં લખો..."
-                    className="w-full bg-white border border-slate-200 rounded-lg pl-9 pr-3 py-2 text-sm focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 font-medium transition"
-                  />
-                </div>
-              </div>
-
-              <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200/80">
-                <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">તારીખ પસંદ કરો</label>
-                <div className="relative">
-                  <CalendarIcon className="absolute left-3 top-2.5 text-slate-400 w-4 h-4" />
-                  <input
-                    type="date"
-                    value={meta.date}
-                    onChange={(e) => handleMetaChange("date", e.target.value)}
-                    className="w-full bg-white border border-slate-200 rounded-lg pl-9 pr-3 py-2 text-sm focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 font-medium transition"
-                  />
-                </div>
-              </div>
-
-              <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200/80">
-                <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">વાર (ઓટો-મેળવેલ અથવા કસ્ટમ)</label>
-                <div className="relative">
-                  <CalendarIcon className="absolute left-3 top-2.5 text-slate-400 w-4 h-4" />
-                  <input
-                    type="text"
-                    value={meta.dayOfWeek}
-                    onChange={(e) => handleMetaChange("dayOfWeek", e.target.value)}
-                    placeholder="વાર (દા.ત. બુધવાર)"
-                    className="w-full bg-white border border-slate-200 rounded-lg pl-9 pr-3 py-2 text-sm focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 font-medium transition text-indigo-700 font-semibold"
-                  />
-                </div>
-              </div>
-            </div>            {/* Teacher's Subjects Selector */}
-            <div className="bg-gradient-to-r from-indigo-50/50 to-blue-50/50 p-4 rounded-xl border border-indigo-150 mb-6 shadow-sm">
-              <label className="block text-xs font-bold text-indigo-950 uppercase tracking-wider mb-2 flex items-center gap-1.5 font-display">
-                <span className="w-2.5 h-2.5 bg-indigo-600 rounded-full inline-block animate-pulse"></span>
-                તમે લેતા વિષયો સિલેક્ટ કરો (નીચે ફક્ત આ જ વિષયો બતાવાશે):
-              </label>
-              <div className="flex flex-wrap gap-2">
-                {SUBJECTS.filter(subj => subj !== "અન્ય").map((subj) => {
-                  const isSelected = selectedTeacherSubjects.includes(subj);
-                  return (
-                    <button
-                      key={subj}
-                      type="button"
-                      onClick={() => toggleTeacherSubject(subj)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 select-none ${
-                        isSelected
-                          ? "bg-indigo-600 text-white shadow-sm ring-2 ring-indigo-200"
-                          : "bg-white text-slate-600 hover:bg-slate-150 border border-slate-200"
-                      }`}
-                    >
-                      <span className={`w-1.5 h-1.5 rounded-full ${isSelected ? "bg-white" : "bg-slate-300"}`} />
-                      {subj}
-                    </button>
-                  );
-                })}
-              </div>
-              <p className="text-[11px] text-indigo-700 mt-2 font-semibold">
-                કોષ્ટકમાં ફક્ત તમોએ પસંદ કરેલા વિષયો જ બતાવશે. આ સિવાય "અન્ય" નો વિકલ્પ હંમેશા રહેશે જેમાં ફ્રી તાસની વહીવટી કામગીરીઓ ઓટો-સિસ્ટમથી ભરી શકાશે.
-              </p>
-            </div>
-
-            {/* Form Section Header 2 */}
-            <div className="border-b border-slate-100 pb-3 mb-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-              <h3 className="text-base font-bold text-slate-800 flex items-center gap-2 font-display">
-                <span className="w-1.5 h-5 bg-indigo-600 rounded-full inline-block"></span>
-                રોજનું દૈનિક આયોજન (8 તાસ આયોજન પત્રક)
-              </h3>
-              <div className="text-xs bg-indigo-50 text-indigo-700 px-3 py-1 font-semibold rounded-lg flex items-center gap-1.5">
-                <Info className="w-3.5 h-3.5" />
-                આયોજન પત્રકમાં ઓટો-સિલેક્ટ અથવા કસ્ટમ ડ્રાફ્ટિંગ કરી શકો છો
-              </div>
-            </div>
-
-            {/* Table Entry Form - Excel-like comfortable grid */}
-            <div className="overflow-x-auto rounded-xl border border-slate-200 shadow-sm bg-white">
-              <table className="w-full text-left border-collapse min-w-[950px]">
-                <thead>
-                  <tr className="bg-slate-50 text-slate-700 font-bold text-xs uppercase border-b border-slate-200">
-                    <th className="py-2.5 px-2 text-center w-[6%] border-r border-slate-200">તાસ</th>
-                    <th className="py-2.5 px-2 text-center w-[10%] border-r border-slate-200">પદ્ધતિ</th>
-                    <th className="py-2.5 px-3 w-[15%] border-r border-slate-200">ધોરણ / વિષય</th>
-                    <th className="py-2.5 px-3 w-[20%] border-r border-slate-200">પ્રકરણ / પાઠ</th>
-                    <th className="py-2.5 px-3 w-[30%] border-r border-slate-200">શીખવવાનો મુદ્દો અને અધ્યયન નિષ્પત્તિ</th>
-                    <th className="py-2.5 px-3 w-[15%] border-r border-slate-200">સાધન (Teaching Aid)</th>
-                    <th className="py-2.5 px-3 w-[14%]">ગૃહકાર્ય (Homework)</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {rows.map((row, index) => {
-                    const isManual = !!row.isManualMode;
-                    
-                    // Chapters for selected standard & subject
-                    const availableChapters = row.subject === "અન્ય"
-                      ? ["અન્ય શૈક્ષણિક/વહીવટી પ્રવૃત્તિઓ"]
-                      : Array.from(
-                          new Set(
-                            LESSON_DATABASE
-                              .filter(item => item.Standard === row.standard && item.Subject === row.subject)
-                              .map(item => item.Chapter)
-                          )
-                        );
-
-                    // Topics for selected chapter
-                    const availableTopics = row.subject === "અન્ય"
-                      ? [
-                          "નોટબુક તપાસવી",
-                          "વહીવટી કામગીરી",
-                          "ઓનલાઇન કામગીરી",
-                          "ઓફિસ વર્ક",
-                          "શિષ્યવૃતિ કામગીરી",
-                          "Udice+ કામગીરી",
-                          "અન્ય વિશેષ પ્રવૃત્તિ"
-                        ].map(t => ({ Topic: t }))
-                      : LESSON_DATABASE
-                          .filter(
-                            item => 
-                              item.Standard === row.standard && 
-                              item.Subject === row.subject && 
-                              item.Chapter === row.chapter
-                          );
-
-                    return (
-                      <tr 
-                        key={index}
-                        className={`text-slate-800 transition-colors ${
-                          row.subject ? "bg-indigo-50/10 hover:bg-indigo-50/20" : "hover:bg-slate-50/50"
-                        }`}
-                      >
-                        {/* Period No */}
-                        <td className="py-2 px-1 text-center border-r border-slate-100 bg-slate-50/50 text-slate-800 font-bold font-mono">
-                          {row.periodNo}
-                        </td>
-
-                        {/* Mode Toggle Button */}
-                        <td className="py-2 px-1.5 text-center border-r border-slate-100">
-                          <button
-                            type="button"
-                            onClick={() => toggleRowMode(index)}
-                            className={`px-2 py-1 rounded text-[11px] font-bold transition-all w-full select-none ${
-                              isManual 
-                                ? "bg-amber-100 text-amber-800 border border-amber-200"
-                                : "bg-indigo-100 text-indigo-800 border border-indigo-200"
-                            }`}
-                            title={isManual ? "કસ્ટમ ટાઈપીંગ મોડ ચાલુ છે" : "ઓટો પસંદગી મોડ ચાલુ છે"}
-                          >
-                            {isManual ? "કસ્ટમ ✎" : "ઓટો ⚡"}
-                          </button>
-                        </td>
-
-                        {/* Standard + Subject Selection */}
-                        <td className="py-2 px-2.5 border-r border-slate-100 space-y-1">
-                          {isManual ? (
-                            <>
-                              <input
-                                type="text"
-                                value={row.standard}
-                                onChange={(e) => updateRowField(index, "standard", e.target.value)}
-                                placeholder="ધોરણ (દા.ત. 9)"
-                                className="w-full bg-white border border-slate-200 rounded px-1.5 py-0.5 text-xs font-semibold focus:border-indigo-500"
-                              />
-                              <input
-                                type="text"
-                                value={row.subject}
-                                onChange={(e) => updateRowField(index, "subject", e.target.value)}
-                                placeholder="વિષય (દા.ત. ગણિત)"
-                                className="w-full bg-white border border-slate-200 rounded px-1.5 py-0.5 text-xs font-bold text-indigo-700 focus:border-indigo-500"
-                              />
-                            </>
-                          ) : (
-                            <>
-                              <select
-                                value={row.standard}
-                                onChange={(e) => updateRowField(index, "standard", e.target.value)}
-                                className="w-full bg-white border border-slate-200 rounded px-1 py-0.5 text-xs font-semibold text-slate-700"
-                              >
-                                <option value="">ધોરણ...</option>
-                                {STANDARDS.map(std => <option key={std} value={std}>ધોરણ {std}</option>)}
-                              </select>
-                              <select
-                                value={row.subject}
-                                onChange={(e) => updateRowField(index, "subject", e.target.value)}
-                                className="w-full bg-white border border-slate-200 rounded px-1 py-0.5 text-xs font-bold text-indigo-700"
-                              >
-                                <option value="">વિષય...</option>
-                                {SUBJECTS.filter(subj => selectedTeacherSubjects.includes(subj) || subj === "અન્ય" || subj === row.subject).map(subj => (
-                                  <option key={subj} value={subj}>{subj}</option>
-                                ))}
-                              </select>
-                            </>
-                          )}
-                        </td>
-
-                        {/* Chapter / Lesson name */}
-                        <td className="py-2 px-2.5 border-r border-slate-100">
-                          {isManual ? (
-                            <textarea
-                              value={row.chapter}
-                              rows={2}
-                              onChange={(e) => updateRowField(index, "chapter", e.target.value)}
-                              placeholder="પાઠ અથવા પ્રકરણ..."
-                              className="w-full bg-white border border-slate-200 rounded px-1.5 py-1 text-xs font-medium focus:border-indigo-500 resize-none leading-normal text-slate-800"
-                            />
-                          ) : (
-                            <select
-                              value={row.chapter}
-                              disabled={!row.subject}
-                              onChange={(e) => updateRowField(index, "chapter", e.target.value)}
-                              className="w-full bg-white border border-slate-200 rounded px-1 py-1 text-xs font-medium text-slate-800 disabled:bg-slate-100 disabled:text-slate-400"
-                            >
-                              <option value="">-- નવો પાઠ --</option>
-                              {availableChapters.map(chap => <option key={chap} value={chap}>{chap}</option>)}
-                            </select>
-                          )}
-                        </td>
-
-                        {/* Topic & Learning Outcome */}
-                        <td className="py-2 px-2.5 border-r border-slate-100 space-y-1.5">
-                          {isManual ? (
-                            <>
-                              <textarea
-                                value={row.topic}
-                                rows={2}
-                                onChange={(e) => updateRowField(index, "topic", e.target.value)}
-                                placeholder="મુદ્દો લખો..."
-                                className="w-full bg-white border border-slate-200 rounded px-1.5 py-1 text-xs font-semibold focus:border-indigo-500 resize-none leading-normal"
-                              />
-                              <textarea
-                                value={row.learningOutcome}
-                                rows={2}
-                                onChange={(e) => updateRowField(index, "learningOutcome", e.target.value)}
-                                placeholder="અધ્યયન નિષ્પત્તિ..."
-                                className="w-full bg-slate-50 border border-slate-200 rounded px-1.5 py-1 text-[11px] font-medium text-emerald-800 focus:border-indigo-500 resize-none leading-normal"
-                              />
-                            </>
-                          ) : (
-                            <>
-                              <select
-                                value={row.topic}
-                                disabled={!row.chapter}
-                                onChange={(e) => updateRowField(index, "topic", e.target.value)}
-                                className="w-full bg-white border border-slate-200 rounded px-1 py-1 text-xs font-semibold text-slate-800 disabled:bg-slate-100 disabled:text-slate-400"
-                              >
-                                <option value="">-- મુદ્દો પસંદ કરો --</option>
-                                {availableTopics.map(item => <option key={item.Topic} value={item.Topic}>{item.Topic}</option>)}
-                              </select>
-                              {row.learningOutcome && (
-                                <div className="text-[10px] leading-snug bg-emerald-50 text-emerald-950 px-2 py-1.5 rounded border border-emerald-100/60 font-sans">
-                                  <span className="font-bold font-sans text-emerald-950">નિષ્પત્તિ:</span> {row.learningOutcome}
-                                </div>
-                              )}
-                            </>
-                          )}
-                        </td>
-
-                        {/* Teaching Aid Tooling */}
-                        <td className="py-2 px-2.5 border-r border-slate-100">
-                          {isManual ? (
-                            <input
-                              type="text"
-                              value={row.teachingAid}
-                              onChange={(e) => updateRowField(index, "teachingAid", e.target.value)}
-                              placeholder="સાધન નું નામ..."
-                              className="w-full bg-white border border-slate-200 rounded px-1.5 py-1 text-xs font-medium focus:border-indigo-500"
-                            />
-                          ) : (
-                            <div className="relative">
-                              <button
-                                type="button"
-                                disabled={!row.topic}
-                                onClick={() => setOpenAidIndex(openAidIndex === index ? null : index)}
-                                className="w-full bg-slate-50 hover:bg-slate-100 disabled:bg-slate-100 disabled:text-slate-400 border border-slate-200 rounded px-1.5 py-1 text-[11px] font-bold text-slate-800 flex items-center justify-between gap-1 transition-all cursor-pointer"
-                              >
-                                <span className="truncate max-w-[125px]">
-                                  {row.teachingAid ? row.teachingAid : "-- સાધન પસંદ કરો --"}
-                                </span>
-                                <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                              </button>
-                              {openAidIndex === index && (
-                                <>
-                                  {/* Overlay backdrop helper */}
-                                  <div 
-                                    className="fixed inset-0 z-40 bg-none" 
-                                    onClick={() => setOpenAidIndex(null)}
-                                  />
-                                  <div className="absolute left-0 right-0 mt-1 max-h-[220px] overflow-y-auto bg-white border border-indigo-150 rounded-xl shadow-xl p-2 z-50 animate-in fade-in slide-in-from-top-1 text-right">
-                                    <div className="text-[10px] font-extrabold text-indigo-950 border-b border-indigo-50 pb-1 mb-1.5 px-1 uppercase tracking-wide text-center">
-                                      સાધનો પસંદ કરો (એક કે વધુ)
-                                    </div>
-                                    <div className="space-y-1">
-                                      {TEACHING_AIDS.map((aid) => {
-                                        const selectedAids = row.teachingAid ? row.teachingAid.split(", ").filter(Boolean) : [];
-                                        const isSel = selectedAids.includes(aid);
-                                        return (
-                                          <button
-                                            key={aid}
-                                            type="button"
-                                            onClick={() => {
-                                              const next = isSel 
-                                                ? selectedAids.filter(a => a !== aid)
-                                                : [...selectedAids, aid];
-                                              updateRowField(index, "teachingAid", next.join(", "));
-                                            }}
-                                            className={`w-full flex items-center gap-2 px-1.5 py-1.5 rounded text-[11px] font-semibold text-right transition cursor-pointer ${
-                                              isSel 
-                                                ? "bg-indigo-50 text-indigo-900 font-extrabold" 
-                                                : "text-slate-600 hover:bg-slate-50"
-                                            }`}
-                                          >
-                                            <span className={`w-3.5 h-3.5 rounded border flex items-center justify-center shrink-0 transition-all ${
-                                              isSel 
-                                                ? "bg-indigo-600 border-indigo-600" 
-                                                : "border-slate-300 bg-white"
-                                            }`}>
-                                              {isSel && (
-                                                <svg className="w-2.5 h-2.5 stroke-2 stroke-current text-white" viewBox="0 0 24 24" fill="none">
-                                                  <polyline points="20 6 9 17 4 12" />
-                                                </svg>
-                                              )}
-                                            </span>
-                                            <span className="truncate flex-1 text-right">{aid}</span>
-                                          </button>
-                                        );
-                                      })}
-                                    </div>
-                                  </div>
-                                </>
-                              )}
-                            </div>
-                          )}
-                        </td>
-
-                        {/* Homework (free editable across both) */}
-                        <td className="py-2 px-2.5">
-                          <HomeworkCombobox
-                            value={row.homework}
-                            onChange={(val) => updateRowField(index, "homework", val)}
-                            subject={row.subject}
-                          />
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-
-            <div className="mt-3 text-xs text-slate-400 flex items-center gap-1.5">
-              <Info className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
-              <span>એક જ સ્ક્રીન પર આખા કોષ્ટકની એન્ટ્રી સરળતાથી કરી શકો છો. "ઓટો" બટન દબાવીને તે તાસ ઓન-ધ-ફ્લાય કસ્ટમ જાતે લખવામાં ફેરવાઈ જશે!</span>
-            </div>
-
-            {/* Save & Historic Plan Operations */}
-            <div className="mt-8 bg-slate-50 p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col gap-6">
-              
-              {/* 1. Primary Save Action */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
-                <div>
-                  <h3 className="text-sm font-extrabold text-slate-800 flex items-center gap-1.5 font-display mb-1">
-                    <Save className="w-4 h-4 text-emerald-600" />
-                    આજનું આયોજન પત્રક સાચવો (Save Plan)
-                  </h3>
-                  <p className="text-[11px] text-slate-500">
-                    આ કોષ્ટકમાં ભરેલી તમામ માહિતીને ડેટાબેઝ તારીખ <span className="font-bold text-indigo-700">{formatDateGujarati(meta.date)}</span> હેઠળ સેવ કરો.
-                  </p>
-                </div>
+        {/* Fixed Mobile Bottom Navigation Bar (Thumb-Zone Android Ergonomics) */}
+        <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 safe-bottom no-print">
+          <div className="grid grid-cols-4 h-16">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeTab === item.id;
+              return (
                 <button
+                  key={item.id}
                   type="button"
-                  onClick={saveCurrentPlan}
-                  className="flex items-center justify-center gap-1.5 px-5 py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs sm:text-sm rounded-xl shadow-md transition transform active:scale-95 shrink-0"
+                  onClick={() => setActiveTab(item.id)}
+                  className={`relative flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold transition cursor-pointer ${
+                    isActive
+                      ? "text-indigo-600 dark:text-indigo-400"
+                      : "text-slate-500 dark:text-slate-400"
+                  }`}
                 >
-                  <Save className="w-4 h-4" />
-                  આયોજન સેવ કરો (Save Current) 💾
+                  <div className="relative">
+                    <Icon className="w-5 h-5" />
+                    {item.badge && (
+                      <span className="absolute -top-0.5 -right-1 w-2 h-2 rounded-full bg-amber-500" />
+                    )}
+                  </div>
+                  <span className="leading-tight truncate max-w-full px-1">{item.label}</span>
                 </button>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                
-                {/* 2. List of Saved Plans */}
-                <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col">
-                  <h3 className="text-xs font-bold text-indigo-950 uppercase tracking-wider mb-2.5 flex items-center gap-1 font-display">
-                    <ClipboardList className="w-4 h-4 text-indigo-700 font-bold" />
-                    સેવ કરેલા આયોજન પત્રકો ({savedPlans.length})
-                  </h3>
-                  
-                  {savedPlans.length === 0 ? (
-                    <div className="flex-1 flex flex-col items-center justify-center text-center p-6 border-2 border-dashed border-slate-150 rounded-xl bg-slate-50/50">
-                      <ClipboardList className="w-8 h-8 text-slate-300 mb-2" />
-                      <p className="text-xs text-slate-400 font-bold">કોઈ પણ તારીખનું કોષ્ટક સેવ કરેલું નથી.</p>
-                      <p className="text-[10px] text-slate-400 mt-0.5">ભરીને ઉપર આપવામાં આવેલા "આયોજન સેવ કરો" પર ક્લિક કરો.</p>
-                    </div>
-                  ) : (
-                    <div className="space-y-2 max-h-[220px] overflow-y-auto pr-1">
-                      {savedPlans.map((plan) => (
-                        <div 
-                          key={plan.date} 
-                          className="flex items-center justify-between p-2 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200/60 transition"
-                        >
-                          <div className="flex flex-col">
-                            <span className="text-xs font-bold text-slate-800">
-                              📅 {formatDateGujarati(plan.date)}
-                            </span>
-                            <span className="text-[9px] font-semibold text-indigo-700 bg-indigo-50 px-1 py-0.5 rounded border border-indigo-100 mt-1 max-w-max">
-                              {plan.meta?.dayOfWeek || ""}
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => loadSavedPlan(plan)}
-                              className="p-1.5 bg-indigo-50 hover:bg-indigo-150 text-indigo-700 rounded-md transition border border-indigo-100"
-                              title="કોષ્ટકમાં લોડ કરો"
-                            >
-                              <FolderOpen className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => deleteSavedPlan(plan.date)}
-                              className="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-md transition border border-rose-100"
-                              title="કાઢી નાખો"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* 3. Combined Multi-Day Range Report */}
-                <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-between">
-                  <div>
-                    <h3 className="text-xs font-bold text-indigo-950 uppercase tracking-wider mb-2.5 flex items-center gap-1 font-display">
-                      <CalendarIcon className="w-4 h-4 text-indigo-700" />
-                      તારીખ ગાળા રિપોર્ટ (PDF ડાઉનલોડ એકસાથે)
-                    </h3>
-                    <p className="text-[10.5px] text-slate-500 mb-3 leading-normal">
-                      પસંદ કરેલી બે તારીખો વચ્ચે આવતા તમામ સેવ કરેલા આયોજનોની એક સંયુક્ત સિંગલ ફાઇલ પીડીએફ ડાઉનલોડ કરો.
-                    </p>
-                    
-                    <div className="grid grid-cols-2 gap-2 mb-3">
-                      <div>
-                        <label className="block text-[10px] font-bold text-slate-500 mb-1">શરૂઆતની તારીખ</label>
-                        <input
-                          type="date"
-                          value={rangeStartDate}
-                          onChange={(e) => setRangeStartDate(e.target.value)}
-                          className="w-full bg-slate-50 border border-slate-200 rounded px-2 py-1 text-xs font-medium focus:border-indigo-500"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[10px] font-bold text-slate-500 mb-1">અંતિમ તારીખ</label>
-                        <input
-                          type="date"
-                          value={rangeEndDate}
-                          onChange={(e) => setRangeEndDate(e.target.value)}
-                          className="w-full bg-slate-50 border border-slate-200 rounded px-2 py-1 text-xs font-medium focus:border-indigo-500"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="mb-4 flex items-center gap-2">
-                      <input
-                        type="checkbox"
-                        id="include-empty"
-                        checked={includeEmptyDays}
-                        onChange={(e) => setIncludeEmptyDays(e.target.checked)}
-                        className="w-4.5 h-4.5 text-indigo-600 border-slate-300 rounded focus:ring-indigo-500 cursor-pointer accent-indigo-600"
-                      />
-                      <label htmlFor="include-empty" className="text-[11px] font-bold text-indigo-950 cursor-pointer select-none">
-                        બધા દિવસો પ્રિન્ટ કરો (ખાલી/અન-સેવ્ડ દિવસો સહિત ૧૦૦% પત્રક)
-                      </label>
-                    </div>
-                  </div>
-
-                  <div className="space-y-2">
-                    <div className="text-[11px] font-bold text-indigo-900 bg-indigo-50 border border-indigo-150 p-2 rounded-lg flex items-center justify-between">
-                      <span>ગાળામાં મળ્યા: {matchingPlansForRange.length} દિવસો</span>
-                      {matchingPlansForRange.length > 0 && (
-                        <span className="text-[9.5px] bg-indigo-600 text-white px-2 py-0.5 rounded-full">
-                          {matchingPlansForRange.length} પેજ PDF
-                        </span>
-                      )}
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={downloadRangePdf}
-                      disabled={matchingPlansForRange.length === 0}
-                      className="w-full flex items-center justify-center gap-1.5 py-2.5 px-3 bg-indigo-900 hover:bg-indigo-950 text-white font-extrabold rounded-xl text-xs sm:text-sm shadow-md transition disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed cursor-pointer"
-                    >
-                      <Download className="w-3.5 h-3.5 shrink-0" />
-                      એકસાથે PDF રીપોર્ટ ડાઉનલોડ કરો
-                    </button>
-                  </div>
-                </div>
-
-              </div>
-            </div>
-          </section>
-
-          {/* Quick Real-Time A4 Page Sheet Preview & PDF Generation Trigger (Right 5 Cols on lg) */}
-          <section className="lg:col-span-12 xl:col-span-5 flex flex-col items-center">
-            
-            {/* Download control panel */}
-            <div className="w-full bg-indigo-950/95 text-white p-5 rounded-2xl shadow-md border border-indigo-700/80 mb-6 flex flex-col gap-4 no-print">
-              <div>
-                <h3 className="text-base font-bold font-display flex items-center gap-2 mb-1">
-                  <CheckCircle2 className="w-5 h-5 text-amber-300" />
-                  તમારું દૈનિક આયોજન પત્રક તૈયાર છે!
-                </h3>
-                <p className="text-xs text-indigo-200">૮ તાસ ભરી લીધા પછી પીડીએફ ડાઉનલોડ કરો અથવા સીધી પ્રિન્ટ મેળવો.</p>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full mt-2">
-                <button
-                  type="button"
-                  onClick={downloadLessonPlanPdf}
-                  className="flex items-center justify-center gap-2 px-4 py-3 bg-amber-500 hover:bg-amber-400 text-slate-900 font-extrabold rounded-xl transition duration-200 active:scale-95 text-xs sm:text-sm shadow-md cursor-pointer"
-                >
-                  <Download className="w-4 h-4 shrink-0" />
-                  પ્રિન્ટ PDF સેવ કરો
-                </button>
-                <button
-                  type="button"
-                  onClick={triggerDirectPrint}
-                  className="flex items-center justify-center gap-2 px-4 py-3 bg-white/10 hover:bg-white/20 text-white font-extrabold rounded-xl border border-white/20 transition duration-200 active:scale-95 text-xs sm:text-sm shadow-md cursor-pointer"
-                >
-                  <FileSpreadsheet className="w-4 h-4 shrink-0 text-emerald-300" />
-                  ડાયરેક્ટ પ્રિન્ટ કરો
-                </button>
-              </div>
-            </div>
-
-            {/* A4 WYSIWYG Rendering Box Header */}
-            <div className="w-full mb-3 flex items-center justify-between no-print">
-              <span className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
-                <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-                લાઈવ A4 કાગળ પ્રિન્ટ પ્રિવ્યુ (WYSIWYG)
-              </span>
-              <span className="text-xs text-indigo-600 font-bold bg-indigo-50 px-2.5 py-0.5 rounded-full">
-                Single Page Standard A4 Scale
-              </span>
-            </div>
-
-            {/* Outer scale container to fit the A4 794px element in narrow mobile layouts */}
-            <div className="w-full overflow-x-auto bg-slate-100 rounded-3xl p-4 md:p-6 border border-slate-200 flex justify-center max-h-[85vh]">
-              
-              {/* Actual A4 Page Div with exactly 794px width / 1123px height to match A4 ratio in portrait */}
-              <div 
-                ref={printAreaRef}
-                id="print-a4-preview-node"
-                className="print-preview-a4 w-[794px] h-[1123px] bg-white text-[13px] leading-relaxed p-[32px] shadow-2xl relative flex flex-col justify-between select-none shrink-0"
-                style={{
-                  fontFamily: '"Anek Gujarati", "Inter", sans-serif',
-                }}
-              >
-                
-                {/* 1. Header Portion with Double Border Accent */}
-                <div>
-                  <div className="border-4 text-center rounded-xl mb-4 relative overflow-hidden" style={{ borderColor: "#312e81", backgroundColor: "#f5f7ff", padding: "10px" }}>
-                    {/* Tiny watermark backgrounds in PDF */}
-                    <div className="absolute right-2 top-2 opacity-5">
-                      <ClipboardList className="w-24 h-24 text-indigo-900" />
-                    </div>
-
-                    <h2 className="text-3xl font-extrabold text-indigo-950 font-display tracking-tight mb-1">
-                      દૈનિક આયોજન પોથી
-                    </h2>
-                    
-                    {/* Customizable School Name */}
-                    <p className="text-sm font-bold text-slate-700 tracking-wide mb-1 flex items-center justify-center gap-1">
-                      <span className="text-indigo-800 font-extrabold mr-1">શાળા:</span> {meta.schoolName || "(શાળાનું નામ)"}
-                    </p>
-
-                    {/* Customizable Teacher's Name */}
-                    <p className="text-xs font-bold text-slate-500 flex items-center justify-center gap-1">
-                      <span className="text-slate-400">વિષય શિક્ષક:</span> <span className="text-indigo-800 font-semibold">{meta.teacherName || "(નામ)"}</span>
-                    </p>
-                  </div>
-
-                  {/* 2. Date / Day Bar (તારીખ & વાર) */}
-                  <div className="grid grid-cols-2 text-white font-semibold py-2 px-4 rounded-lg mb-4 text-xs" style={{ backgroundColor: "#1e1b4b" }}>
-                    <div className="flex items-center gap-1 font-display">
-                      <span>તારીખ:</span>
-                      <span className="font-bold tracking-wider text-amber-300">
-                        {meta.date ? formatDateGujarati(meta.date) : "—"}
-                      </span>
-                    </div>
-                    <div className="text-right flex items-center justify-end gap-1 font-display">
-                      <span>વાર:</span>
-                      <span className="font-bold text-amber-300">{meta.dayOfWeek || "—"}</span>
-                    </div>
-                  </div>
-
-                  {/* 3. 8-Period Table */}
-                  <div className="overflow-hidden border rounded-lg shadow-sm" style={{ borderColor: "#1e1b4b" }}>
-                    <table className="w-full text-left border-collapse">
-                      
-                      {/* Table Header Row with Deep Navy Bold look */}
-                      <thead>
-                        <tr className="text-white text-[11px] uppercase tracking-wide" style={{ backgroundColor: "#1e1b4b" }}>
-                          <th className="py-2.5 px-2 text-center border-r font-display w-[7%]" style={{ borderColor: "#312e81" }}>
-                            તાસ
-                          </th>
-                          <th className="py-2.5 px-2 text-center border-r font-display w-[12%]" style={{ borderColor: "#312e81" }}>
-                            ધોરણ / વિષય
-                          </th>
-                          <th className="py-2.5 px-2 text-left border-r font-display w-[18%]" style={{ borderColor: "#312e81" }}>
-                            પ્રકરણ / પાઠ
-                          </th>
-                          <th className="py-2.5 px-2 text-left border-r font-display w-[36%]" style={{ borderColor: "#312e81" }}>
-                            શીખવવાનો મુદ્દો અને અધ્યયન નિષ્પત્તિ
-                          </th>
-                          <th className="py-2.5 px-2 text-left border-r font-display w-[13%]" style={{ borderColor: "#312e81" }}>
-                            સાધન
-                          </th>
-                          <th className="py-2.5 px-2 text-left font-display w-[14%]">
-                            ગૃહકાર્ય
-                          </th>
-                        </tr>
-                      </thead>
-
-                      {/* Custom A4 Colorful Rows */}
-                      <tbody>
-                        {rows.map((row, idx) => {
-                          const bgHex = idx % 2 === 0 ? "#ffffff" : "#f8fafc";
-                          const hasContent = !!(row.subject || row.chapter || row.topic);
-
-                          return (
-                            <tr 
-                              key={idx} 
-                              className="text-[11.5px] hover:bg-slate-50"
-                              style={{ 
-                                backgroundColor: bgHex, 
-                                borderBottom: "1px solid #1e1b4b",
-                                height: "90px"
-                              }}
-                            >
-                              {/* Period No */}
-                              <td 
-                                className="py-2.5 px-1 text-center font-bold border-r text-indigo-950 text-[12px] font-mono align-top"
-                                style={{ backgroundColor: "#eef2ff", borderColor: "#1e1b4b" }}
-                              >
-                                {row.periodNo}
-                              </td>
-
-                              {/* Standard / Subject */}
-                              <td 
-                                className="py-2.5 px-1.5 text-center font-bold border-r text-slate-800 hyphens-auto align-top"
-                                style={{ borderColor: "#1e1b4b" }}
-                              >
-                                {hasContent ? (
-                                  <div>
-                                    <div className="text-[11.5px] text-indigo-800 font-extrabold">ધોરણ {row.standard || "9"}</div>
-                                    <div className="text-[12px] text-slate-900 font-extrabold mt-0.5">{row.subject || "ગણિત"}</div>
-                                  </div>
-                                ) : (
-                                  <span className="text-slate-300 font-normal">—</span>
-                                )}
-                              </td>
-
-                              {/* Chapter */}
-                              <td 
-                                className="py-2.5 px-2 border-r text-slate-900 font-semibold leading-snug align-top"
-                                style={{ borderColor: "#1e1b4b" }}
-                              >
-                                {row.chapter ? (
-                                  <span className="line-clamp-3">{row.chapter}</span>
-                                ) : (
-                                  <span className="text-slate-300 font-normal">—</span>
-                                )}
-                              </td>
-
-                              {/* Topic & Learning Outcome (Crucial same cell display) */}
-                              <td 
-                                className="py-2.5 px-2 border-r text-slate-900 leading-snug align-top"
-                                style={{ borderColor: "#1e1b4b" }}
-                              >
-                                {row.topic ? (
-                                  <div className="space-y-1.5">
-                                    <div className="font-bold text-slate-950 line-clamp-2">
-                                      {row.topic} {row.teachingTime ? `(સમય: ${row.teachingTime})` : ""}
-                                    </div>
-                                    {row.learningOutcome && (
-                                      <div className="text-[10px] leading-snug text-emerald-800 pt-1 mt-1 border-t border-dashed border-slate-200 font-sans">
-                                        <span className="font-extrabold text-emerald-900">અધ્યયન નિષ્પત્તિ:</span> {row.learningOutcome}
-                                      </div>
-                                    )}
-                                  </div>
-                                ) : (
-                                  <span className="text-slate-300 font-normal">—</span>
-                                )}
-                              </td>
-
-                              {/* Teaching Aid */}
-                              <td 
-                                className="py-2.5 px-2 border-r text-slate-900 font-medium align-top text-center"
-                                style={{ borderColor: "#1e1b4b" }}
-                              >
-                                {row.teachingAid ? (
-                                  <span className="text-[11px] font-extrabold text-amber-800">
-                                    {row.teachingAid}
-                                  </span>
-                                ) : (
-                                  <span className="text-slate-300 font-normal">—</span>
-                                )}
-                              </td>
-
-                              {/* Homework */}
-                              <td className="py-2.5 px-2 text-slate-900 font-semibold leading-tight animate-none align-top" style={{ backgroundColor: "#fffbeb" }}>
-                                {row.homework ? (
-                                  <div className="text-amber-950 line-clamp-3 text-[11px]">
-                                    {row.homework}
-                                  </div>
-                                ) : (
-                                  <span className="text-slate-300 font-normal">—</span>
-                                )}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-
-                {/* 4. Footer Section with Off-sign Lines exactly at bottom of A4 page */}
-                <div className="mt-auto">
-                   {/* Decorative quote/stamp section */}
-                  <div className="text-center text-[10px] text-slate-400 font-bold mb-8 border-t border-slate-150 pt-3 flex items-center justify-between font-sans">
-                    <span>* ધોરણ 9 ગણિત દૈનિક પાઠ આયોજન (GCERT પેટર્ન મુજબ)</span>
-                    <span>પત્રક આઈડી: LP-{meta.date?.replace(/-/g, "")}</span>
-                  </div>
-
-                  {/* Signatures Left & Right */}
-                  <div className="flex justify-between items-end px-12 font-sans">
-                    {/* Left side Signature */}
-                    <div className="text-center w-[180px] font-sans">
-                      <div className="w-full mb-2" style={{ borderBottom: "1px dotted #1e1b4b" }}></div>
-                      <p className="text-[11.5px] font-bold text-slate-800">
-                        શિક્ષકની સહી
-                      </p>
-                      <p className="text-[10px] text-indigo-700 font-semibold font-sans">
-                        ({meta.teacherName})
-                      </p>
-                    </div>
-
-                    {/* Right side Signature */}
-                    <div className="text-center w-[180px]">
-                      <div className="w-full mb-2" style={{ borderBottom: "1px dotted #1e1b4b" }}></div>
-                      <p className="text-[11.5px] font-bold text-slate-800">
-                        આચાર્યશ્રીની સહી
-                      </p>
-                      <p className="text-[10px] text-slate-500">
-                        ({meta.schoolName || "સરકારી શાળા"})
-                      </p>
-                    </div>
-                  </div>
-                </div>
-
-              </div>
-            </div>
-
-          </section>
-
-        </div>
-      </div>
+              );
+            })}
+          </div>
+        </nav>
 
         {/* Hidden print-only wrapper to print dynamic range plans sequentially */}
         <div id="print-range-wrapper" className="hidden print:block">

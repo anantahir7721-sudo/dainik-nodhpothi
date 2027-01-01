@@ -112,54 +112,54 @@ export const StepThreeExport: React.FC<StepThreeExportProps> = ({
       </div>
 
       {/* Range PDF Report Card */}
-      <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200">
-        <h3 className="text-sm font-extrabold text-slate-800 flex items-center gap-1.5 font-display border-b border-slate-100 pb-3 mb-3">
-          <CalendarIcon className="w-4 h-4 text-indigo-700" />
+      <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-700">
+        <h3 className="text-sm font-extrabold text-slate-900 dark:text-slate-100 flex items-center gap-1.5 font-display border-b border-slate-100 dark:border-slate-800 pb-3 mb-3">
+          <CalendarIcon className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
           તારીખ ગાળા રિપોર્ટ (PDF ડાઉનલોડ એકસાથે)
         </h3>
-        <p className="text-xs text-slate-500 mb-4 leading-normal">
-          પસંદ કરેલી બે તારીખો વચ્ચે ના તમામ સેવ કરેલા આયોજનોની એક સંયુક્ત સિંગલ ફાઇલ પીડીએફ ડાઉનલોડ કરો.
+        <p className="text-xs text-slate-600 dark:text-slate-400 mb-4 leading-normal">
+          પસંદ કરેલી બે તારીખો વચ્ચેના તમામ સેવ કરેલા આયોજનોની એક સંયુક્ત PDF ફાઇલ ડાઉનલોડ કરો.
         </p>
         
-        <div className="grid grid-cols-2 gap-3 mb-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
           <div>
-            <label className="block text-[10px] font-bold text-slate-500 mb-1">શરૂઆતની તારીખ</label>
+            <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">શરૂઆતની તારીખ</label>
             <input
               type="date"
               value={rangeStartDate}
               onChange={(e) => setRangeStartDate(e.target.value)}
-              className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-800"
+              className="w-full min-h-[44px] bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-900 dark:text-slate-100"
             />
           </div>
           <div>
-            <label className="block text-[10px] font-bold text-slate-500 mb-1">અંતિમ તારીખ</label>
+            <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">અંતિમ તારીખ</label>
             <input
               type="date"
               value={rangeEndDate}
               onChange={(e) => setRangeEndDate(e.target.value)}
-              className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-800"
+              className="w-full min-h-[44px] bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-900 dark:text-slate-100"
             />
           </div>
         </div>
 
-        <div className="bg-indigo-50/50 p-2.5 rounded-xl border border-indigo-100 mb-4 flex items-center gap-2">
+        <div className="bg-indigo-50/70 dark:bg-indigo-950/40 p-3 rounded-xl border border-indigo-100 dark:border-indigo-800/70 mb-4 flex items-center gap-2.5 min-h-[44px]">
           <input
             type="checkbox"
             id="include-empty"
             checked={includeEmptyDays}
             onChange={(e) => setIncludeEmptyDays(e.target.checked)}
-            className="w-3.5 h-3.5 text-indigo-600 focus:ring-indigo-500 rounded border-slate-150"
+            className="w-4 h-4 accent-indigo-600 shrink-0"
           />
-          <label htmlFor="include-empty" className="text-[11px] font-bold text-indigo-950 cursor-pointer select-none">
+          <label htmlFor="include-empty" className="text-xs font-bold text-indigo-950 dark:text-indigo-200 cursor-pointer select-none">
             ખાલી/અન-સેવ્ડ દિવસો પણ પ્રિન્ટ કરો (બાય-ડિફોલ્ટ ફક્ત સેવ કરેલા દિવસો જ પ્રિન્ટ થશે)
           </label>
         </div>
 
-        <div className="space-y-2">
-          <div className="text-[11px] font-bold text-indigo-900 bg-indigo-50 border border-indigo-150 p-2 rounded-lg flex items-center justify-between font-sans">
-            <span>ગાળામાં મળ્યા: {matchingPlansForRange.length} દિવસો</span>
+        <div className="space-y-2.5">
+          <div className="text-xs font-bold text-indigo-900 dark:text-indigo-200 bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-800/60 px-3 py-2.5 rounded-xl flex items-center justify-between">
+            <span className="tabular-nums">ગાળામાં મળ્યા: {matchingPlansForRange.length} દિવસો</span>
             {matchingPlansForRange.length > 0 && (
-              <span className="text-[9.5px] bg-indigo-600 text-white px-2 py-0.5 rounded-full">
+              <span className="text-xs font-extrabold text-indigo-700 dark:text-indigo-300 tabular-nums">
                 {matchingPlansForRange.length} પેજ PDF
               </span>
             )}
@@ -169,28 +169,28 @@ export const StepThreeExport: React.FC<StepThreeExportProps> = ({
             type="button"
             onClick={downloadRangePdf}
             disabled={matchingPlansForRange.length === 0}
-            className="w-full flex items-center justify-center gap-1.5 py-2.5 px-3 bg-indigo-900 hover:bg-indigo-950 text-white font-extrabold rounded-xl text-xs sm:text-sm shadow-md transition disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed cursor-pointer"
+            className="w-full min-h-[46px] flex items-center justify-center gap-2 py-2.5 px-4 bg-indigo-900 hover:bg-indigo-800 text-white font-extrabold rounded-xl text-xs sm:text-sm transition disabled:bg-slate-200 dark:disabled:bg-slate-800 disabled:text-slate-400 disabled:cursor-not-allowed cursor-pointer"
           >
-            <Download className="w-3.5 h-3.5 shrink-0" />
+            <Download className="w-4 h-4 shrink-0" />
             સંયુક્ત PDF ડાઉનલોડ કરો
           </button>
         </div>
       </div>
 
       {/* List of Saved Plans (History List) */}
-      <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-        <h3 className="text-sm font-bold text-indigo-950 uppercase tracking-wider mb-3 flex items-center gap-1.5 font-display border-b border-slate-100 pb-2">
-          <ClipboardList className="w-4 h-4 text-indigo-700" />
+      <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-700">
+        <h3 className="text-sm font-extrabold text-slate-900 dark:text-slate-100 mb-3 flex items-center gap-1.5 font-display border-b border-slate-100 dark:border-slate-800 pb-2.5 tabular-nums">
+          <ClipboardList className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
           સેવ કરેલ આયોજન ઇતિહાસ ({savedPlans.length})
         </h3>
         
         {savedPlans.length === 0 ? (
-          <div className="flex flex-col items-center justify-center text-center p-6 border-2 border-dashed border-slate-200 rounded-xl bg-slate-50/50">
-            <ClipboardList className="w-6 h-6 text-slate-300 mb-1" />
-            <p className="text-xs text-slate-400 font-bold">કોઈ ઈતિહાસ રેકોર્ડ મળ્યો નથી.</p>
+          <div className="flex flex-col items-center justify-center text-center p-6 border-2 border-dashed border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50/50 dark:bg-slate-800/40">
+            <ClipboardList className="w-6 h-6 text-slate-400 mb-1" />
+            <p className="text-xs text-slate-500 dark:text-slate-400 font-bold">કોઈ ઈતિહાસ રેકોર્ડ મળ્યો નથી.</p>
           </div>
         ) : (
-          <div className="space-y-2 max-h-[220px] overflow-y-auto pr-1">
+          <div className="space-y-2 max-h-[300px] overflow-y-auto pr-1">
             {savedPlans.map((plan) => {
               const ev = resolveSpecialEventForDisplay(plan);
               const skipNotes = sanitizeStringArray(plan.previousSkipNotes) || [];
@@ -201,37 +201,37 @@ export const StepThreeExport: React.FC<StepThreeExportProps> = ({
               return (
               <div 
                 key={plan.date} 
-                className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 hover:bg-indigo-50/50 border border-slate-200/70 transition"
+                className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 transition"
               >
-                <div className="flex flex-col">
-                  <span className="text-xs font-bold text-slate-800">
-                    📅 {dateRangeText}
+                <div className="flex flex-col min-w-0">
+                  <span className="text-xs font-extrabold text-slate-900 dark:text-slate-100 tabular-nums">
+                    {dateRangeText}
                   </span>
                   <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                    <span className="text-[10px] font-semibold text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded border border-indigo-100">
+                    <span className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">
                       {ev && ev.endDate && ev.endDate !== ev.startDate ? "ખાસ આયોજન" : plan.meta?.dayOfWeek || ""}
                     </span>
                     {ev && (
-                      <span className="text-[10px] font-extrabold text-amber-900 bg-amber-100 px-1.5 py-0.5 rounded border border-amber-300">
-                        {EVENT_CATEGORY_LABELS[ev.category] || "નોંધ"} : {ev.title}
+                      <span className="text-[11px] font-bold text-amber-800 dark:text-amber-300">
+                        • {EVENT_CATEGORY_LABELS[ev.category] || "નોંધ"} : {ev.title}
                       </span>
                     )}
                     {skipNotes.length > 0 && (
-                      <span className="text-[10px] font-bold text-amber-800 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">
-                        📌 {skipNotes.join(" | ")}
+                      <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                        • {skipNotes.join(" | ")}
                       </span>
                     )}
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
                     onClick={() => {
                       loadSavedPlan(plan);
-                      setActiveStep(2); // Jump to editor on load!
-                      setStatusMsg({ type: "success", msg: `${formatDateGujarati(plan.date)} નું આયોજન કોષ્ટકમાં સફળતાપૂર્વક લોડ કરવામાં આવ્યું છે!` });
+                      setActiveStep(2);
+                      setStatusMsg({ type: "success", msg: `${formatDateGujarati(plan.date)} નું આયોજન કોષ્ટકમાં લોડ થયું છે.` });
                     }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 font-bold text-[11px] rounded-lg transition border border-indigo-200 cursor-pointer"
+                    className="inline-flex items-center gap-1 px-3 py-2 min-h-[40px] bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-800 dark:text-indigo-200 font-bold text-xs rounded-xl transition border border-indigo-200 dark:border-indigo-800 cursor-pointer"
                     title="કોષ્ટકમાં ખોલો"
                   >
                     <FolderOpen className="w-3.5 h-3.5" />
@@ -240,7 +240,7 @@ export const StepThreeExport: React.FC<StepThreeExportProps> = ({
                   <button
                     type="button"
                     onClick={() => deleteSavedPlan(plan.date)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-[11px] rounded-lg transition border border-rose-200 cursor-pointer"
+                    className="inline-flex items-center gap-1 px-3 py-2 min-h-[40px] bg-rose-50 dark:bg-rose-950/50 hover:bg-rose-100 dark:hover:bg-rose-900/60 text-rose-700 dark:text-rose-300 font-bold text-xs rounded-xl transition border border-rose-200 dark:border-rose-800 cursor-pointer"
                     title="કાઢી નાખો"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
@@ -471,14 +471,14 @@ export const StepThreeExport: React.FC<StepThreeExportProps> = ({
       </div>
 
       {/* Step 3 navigation back control */}
-      <div className="flex items-center mt-6 border-t border-slate-200 pt-6 no-print">
+      <div className="flex items-center mt-4 border-t border-slate-200 dark:border-slate-700 pt-4 no-print">
         <button
           type="button"
           onClick={() => setActiveStep(2)}
-          className="w-full sm:w-auto px-6 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl flex items-center justify-center gap-2 text-sm transition-all cursor-pointer"
+          className="w-full sm:w-auto min-h-[44px] px-5 py-2.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 font-bold rounded-xl flex items-center justify-center gap-2 text-sm transition cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4 shrink-0" />
-          પાછા આયોજન કોષ્ટક પેજ પર જાઓ
+          પાછા આયોજન પર જાઓ
         </button>
       </div>
 
